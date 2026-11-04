@@ -37,7 +37,7 @@ docker-compose.yml   PostgreSQL, Redis, API, scheduler, dashboard
 
 ## Quick start
 
-See [INSTALLATION.md](INSTALLATION.md) for Windows and Linux setup, and [DEPLOYMENT.md](DEPLOYMENT.md) for production.
+See [SETUP.md](SETUP.md) for a first checkout on a new machine, [INSTALLATION.md](INSTALLATION.md) for Windows and Linux setup, and [DEPLOYMENT.md](DEPLOYMENT.md) for production.
 
 ```powershell
 python -m venv .venv
