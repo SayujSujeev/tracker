@@ -1,0 +1,319 @@
+"""Relational schema for intelligence, identity, and operations."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import JSON
+
+from app.database import Base
+from app.timeutil import utcnow
+
+
+def _now() -> datetime:
+    return utcnow()
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(200), default="")
+    password_hash: Mapped[str] = mapped_column(String(500))
+    role: Mapped[str] = mapped_column(String(32), default="viewer", index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    prefix: Mapped[str] = mapped_column(String(16), index=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    role: Mapped[str] = mapped_column(String(32), default="analyst")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor: Mapped[str] = mapped_column(String(320), index=True)
+    action: Mapped[str] = mapped_column(String(80), index=True)
+    resource: Mapped[str] = mapped_column(String(200), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+
+class Feed(Base):
+    __tablename__ = "feeds"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    url: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(40), default="news", index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    last_polled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_status: Mapped[str] = mapped_column(String(32), default="never")
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    items_ingested: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Brand(Base):
+    __tablename__ = "brands"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), unique=True)
+    slug: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    sector: Mapped[str] = mapped_column(String(40), default="retail", index=True)
+    official_domains: Mapped[list] = mapped_column(JSON, default=list)
+    keywords: Mapped[list] = mapped_column(JSON, default=list)
+    email_domains: Mapped[list] = mapped_column(JSON, default=list)
+    case_sensitive: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    discovered: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class ThreatActor(Base):
+    __tablename__ = "threat_actors"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    aliases: Mapped[list] = mapped_column(JSON, default=list)
+    sophistication: Mapped[int] = mapped_column(Integer, default=3)
+    description: Mapped[str] = mapped_column(Text, default="")
+    motivations: Mapped[str] = mapped_column(String(200), default="")
+    countries: Mapped[list] = mapped_column(JSON, default=list)
+    industries: Mapped[list] = mapped_column(JSON, default=list)
+    malware: Mapped[list] = mapped_column(JSON, default=list)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class ActorTechnique(Base):
+    __tablename__ = "actor_techniques"
+    __table_args__ = (UniqueConstraint("actor_id", "technique_id", name="uq_actor_technique"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("threat_actors.id", ondelete="CASCADE"), index=True)
+    technique_id: Mapped[str] = mapped_column(String(16), index=True)
+    tactic: Mapped[str] = mapped_column(String(80), default="")
+    name: Mapped[str] = mapped_column(String(160), default="")
+
+
+class Article(Base):
+    __tablename__ = "articles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(200), default="", index=True)
+    feed_name: Mapped[str] = mapped_column(String(200), default="")
+    author: Mapped[str] = mapped_column(String(200), default="")
+    title: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str] = mapped_column(String(1000), unique=True)
+    published_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    collected_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    content: Mapped[str] = mapped_column(Text, default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    countries_text: Mapped[str] = mapped_column(String(500), default="")
+    industries_text: Mapped[str] = mapped_column(String(300), default="")
+    is_mena: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    priority_sector: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    risk_score: Mapped[int] = mapped_column(Integer, default=0)
+    risk_level: Mapped[str] = mapped_column(String(20), default="informational", index=True)
+    explanation: Mapped[list] = mapped_column(JSON, default=list)
+    demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+
+
+class BrandMention(Base):
+    __tablename__ = "brand_mentions"
+    __table_args__ = (UniqueConstraint("article_id", "brand_id", name="uq_article_brand"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
+    confidence: Mapped[float] = mapped_column(Float, default=0)
+    snippet: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+
+class ArticleActor(Base):
+    __tablename__ = "article_actors"
+    __table_args__ = (UniqueConstraint("article_id", "actor_id", name="uq_article_actor"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("threat_actors.id", ondelete="CASCADE"), index=True)
+
+
+class CveMention(Base):
+    __tablename__ = "cve_mentions"
+    __table_args__ = (UniqueConstraint("article_id", "cve_id", name="uq_article_cve"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), index=True)
+    cve_id: Mapped[str] = mapped_column(String(24), index=True)
+
+
+class IOC(Base):
+    __tablename__ = "iocs"
+    __table_args__ = (UniqueConstraint("ioc_type", "normalized", name="uq_ioc_type_value"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ioc_type: Mapped[str] = mapped_column(String(32), index=True)
+    value: Mapped[str] = mapped_column(String(1000))
+    normalized: Mapped[str] = mapped_column(String(1000), index=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    severity: Mapped[int] = mapped_column(Integer, default=0)
+    risk_level: Mapped[str] = mapped_column(String(20), default="informational")
+    malware_family: Mapped[str] = mapped_column(String(120), default="")
+    actor_name: Mapped[str] = mapped_column(String(160), default="")
+    countries_text: Mapped[str] = mapped_column(String(500), default="")
+    exportable: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class IOCSighting(Base):
+    __tablename__ = "ioc_sightings"
+    __table_args__ = (UniqueConstraint("ioc_id", "article_id", "source", name="uq_sighting"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ioc_id: Mapped[int] = mapped_column(ForeignKey("iocs.id", ondelete="CASCADE"), index=True)
+    article_id: Mapped[int | None] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), nullable=True)
+    source: Mapped[str] = mapped_column(String(200), default="")
+    seen_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    context: Mapped[str] = mapped_column(Text, default="")
+    country: Mapped[str] = mapped_column(String(80), default="")
+
+
+class Enrichment(Base):
+    __tablename__ = "enrichments"
+    __table_args__ = (UniqueConstraint("ioc_id", "provider", name="uq_enrichment_provider"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ioc_id: Mapped[int] = mapped_column(ForeignKey("iocs.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(40), index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class CVE(Base):
+    __tablename__ = "cves"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cve_id: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    cvss: Mapped[float] = mapped_column(Float, default=0, index=True)
+    severity: Mapped[str] = mapped_column(String(20), default="")
+    vendors: Mapped[list] = mapped_column(JSON, default=list)
+    products: Mapped[list] = mapped_column(JSON, default=list)
+    industries: Mapped[list] = mapped_column(JSON, default=list)
+    kev: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    ransomware_use: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    exploited: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    watched: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    published: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    references: Mapped[list] = mapped_column(JSON, default=list)
+    mitigation: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(80), default="")
+    risk_score: Mapped[int] = mapped_column(Integer, default=0)
+    risk_level: Mapped[str] = mapped_column(String(20), default="informational")
+    explanation: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class DarkWebMention(Base):
+    __tablename__ = "darkweb_mentions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    source_type: Mapped[str] = mapped_column(String(40), index=True)
+    source_name: Mapped[str] = mapped_column(String(200), default="")
+    title: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    victim: Mapped[str] = mapped_column(String(300), default="")
+    country: Mapped[str] = mapped_column(String(80), default="", index=True)
+    industry: Mapped[str] = mapped_column(String(80), default="", index=True)
+    actor_name: Mapped[str] = mapped_column(String(160), default="")
+    mention_type: Mapped[str] = mapped_column(String(40), index=True)
+    exposure_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    email_domain: Mapped[str] = mapped_column(String(200), default="")
+    brand_id: Mapped[int | None] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    brand_names: Mapped[list] = mapped_column(JSON, default=list)
+    discovered_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+
+
+class Impersonation(Base):
+    __tablename__ = "impersonations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    value: Mapped[str] = mapped_column(String(300), unique=True, index=True)
+    brand_id: Mapped[int | None] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True, index=True)
+    classification: Mapped[str] = mapped_column(String(20), default="suspicious", index=True)
+    confidence: Mapped[float] = mapped_column(Float, default=0)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    resolves: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    source: Mapped[str] = mapped_column(String(80), default="typosquat-scan")
+    demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
+
+class Incident(Base):
+    __tablename__ = "incidents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dedup_key: Mapped[str] = mapped_column(String(200), unique=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    severity: Mapped[str] = mapped_column(String(20), default="medium", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    brand_id: Mapped[int | None] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True, index=True)
+    article_id: Mapped[int | None] = mapped_column(ForeignKey("articles.id", ondelete="SET NULL"), nullable=True)
+    actor_name: Mapped[str] = mapped_column(String(160), default="")
+    country: Mapped[str] = mapped_column(String(80), default="", index=True)
+    industry: Mapped[str] = mapped_column(String(80), default="", index=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
+
+class RiskAssessment(Base):
+    __tablename__ = "risk_assessments"
+    __table_args__ = (UniqueConstraint("subject_type", "subject_key", name="uq_risk_subject"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    subject_type: Mapped[str] = mapped_column(String(32), index=True)
+    subject_key: Mapped[str] = mapped_column(String(200), index=True)
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    level: Mapped[str] = mapped_column(String(20), default="informational")
+    explanation: Mapped[list] = mapped_column(JSON, default=list)
+    calculated_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class JobRun(Base):
+    __tablename__ = "job_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="running", index=True)
+    detail: Mapped[str] = mapped_column(Text, default="")
