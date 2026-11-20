@@ -1,0 +1,18 @@
+# Products that stay on the monitored tier regardless of endpoint count.
+# Matching uses word boundaries. "Java" does not match "JavaScript".
+products:
+  - names: ["ScreenConnect", "ConnectWise Control", "ConnectWise ScreenConnect"]
+  - names: ["TeamViewer"]
+  - names: ["AnyDesk"]
+  - names: ["Forcepoint"]
+  - names: ["FortiClient", "Fortinet"]
+  - names: ["GlobalProtect"]
+  - names: ["SentinelOne"]
+  - names: ["Chrome", "Firefox", "Microsoft Edge", "Safari", "Opera"]
+  - names: ["Java"]
+  - names: ["Microsoft 365", "Microsoft Office", "Microsoft Teams", "Outlook"]
+  - names: ["7-Zip", "WinRAR"]
+  - names: ["Citrix"]
+  - names: ["Veeam"]
+  - names: ["SAP"]
+  - names: ["Oracle POS", "MICROS", "Oracle MICROS"]

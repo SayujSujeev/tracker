@@ -286,6 +286,18 @@ def ingest_article(
     article.risk_level = result.level
     article.explanation = result.as_dict()["factors"]
     _open_incidents(db, article, hits, linked, profile, result.level)
+    try:
+        from app.campaigns import note_campaign
+
+        note_campaign(db, article, hits, profile)
+    except Exception:
+        logger.info("Impersonation campaign tag skipped")
+    try:
+        from app.appmatch import link_article
+
+        link_article(db, article)
+    except Exception:
+        logger.info("Application link skipped")
     return "created" if created else "updated"
 
 

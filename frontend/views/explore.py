@@ -18,7 +18,7 @@ def _page(title: str, text: str, path: str, extra: dict | None = None) -> None:
         st.error(str(exc))
         return
     st.caption(f"{payload.get('total', len(payload.get('items', [])))} records")
-    show_frame(payload.get("items", []))
+    show_frame(payload.get("items", []), params)
 
 
 def news() -> None:
@@ -74,8 +74,8 @@ def brands() -> None:
 
 def darkweb() -> None:
     _page(
-        "Dark-web alerts",
-        "Public victim claims and approved ingests. Onion sites are not fetched and passwords are not stored.",
+        "Dark web",
+        "Unverified public claims. Sources stay disabled until an administrator enables them. Passwords are not stored.",
         "/api/v1/darkweb",
     )
 

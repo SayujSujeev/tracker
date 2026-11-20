@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from app.cache import cache
 from app.config import settings
 from app.extractor import is_global_ip
-from app.http import fetch_json
+from app.http import UpstreamError, fetch_json
+from app.provider_status import configured, log_skip, note_exception, record
 from app.indicators import HASH_TYPES
 from app.models import Enrichment, IOC
 from app.ratelimit import ABUSE_LIMITER, GREYNOISE_LIMITER, OTX_LIMITER, SHODAN_LIMITER, VT_LIMITER
@@ -204,13 +205,23 @@ def enrich_ioc(db: Session, ioc: IOC) -> dict:
             results[name] = current.payload
             cache.set_json(f"enr:{name}:{ioc.id}", current.payload, settings.enrichment_ttl_hours * 3600)
             continue
+        if not configured(name):
+            log_skip(name)
+            record(db, name, status="not_configured", detail="No API key configured")
+            continue
         try:
             payload = caller(ioc)
+        except UpstreamError as exc:
+            note_exception(db, name, exc)
+            payload = {"error": str(exc), "rejected": exc.status in {401, 403}}
         except Exception as exc:
-            logger.info("Enrichment %s failed for %s: %s", name, ioc.normalized, exc)
-            payload = {"error": str(exc)[:300]}
+            logger.info("Enrichment %s failed for %s: %s", name, ioc.normalized, type(exc).__name__)
+            note_exception(db, name, exc)
+            payload = {"error": "lookup failed"}
         if payload is None:
             continue
+        if "error" not in payload:
+            record(db, name, status="ok", success=True)
         results[name] = payload
         row = db.scalar(select(Enrichment).where(Enrichment.ioc_id == ioc.id, Enrichment.provider == name))
         if row is None:

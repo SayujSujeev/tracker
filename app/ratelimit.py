@@ -31,9 +31,20 @@ class RateLimiter:
 
 
 NVD_LIMITER = RateLimiter(4, 30)
+NVD_KEY_LIMITER = RateLimiter(25, 30)
 VT_LIMITER = RateLimiter(4, 60)
+
+
+def nvd_limiter() -> RateLimiter:
+    from app.config import settings
+
+    if settings.nvd_api_key.strip():
+        return NVD_KEY_LIMITER
+    return NVD_LIMITER
 ABUSE_LIMITER = RateLimiter(1, 1.2)
 OTX_LIMITER = RateLimiter(1, 1.2)
 GREYNOISE_LIMITER = RateLimiter(1, 1.2)
 SHODAN_LIMITER = RateLimiter(1, 1.2)
 RANSOM_LIMITER = RateLimiter(1, 60)
+TOR_LIMITER = RateLimiter(1, 15)
+LOOKALIKE_LIMITER = RateLimiter(1, 2)

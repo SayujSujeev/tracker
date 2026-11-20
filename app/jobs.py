@@ -67,6 +67,12 @@ def _risk(db: Session) -> dict:
     return refresh_brand_risks(db)
 
 
+def _applications(db: Session) -> dict:
+    from app.appmatch import match_due
+
+    return match_due(db, live_cve=False)
+
+
 JOBS = {
     "news": _news,
     "cve": _cve,
@@ -77,10 +83,13 @@ JOBS = {
     "brand_discovery": _brands,
     "teams_summary": _teams,
     "risk_refresh": _risk,
+    "application_match": _applications,
 }
 
+CYCLE_JOBS = ["news", "cve", "kev", "darkweb", "phishing", "enrich", "application_match"]
 
-def run_job(name: str) -> dict:
+
+def _execute(name: str) -> dict:
     setup_logging()
     problems = settings.problems()
     if problems and settings.is_production:
@@ -108,3 +117,40 @@ def run_job(name: str) -> dict:
         run.finished_at = utcnow()
         cache.delete_prefix("dash:")
         return {"status": "success", "job": name, "result": result}
+
+
+def run_job(name: str) -> dict:
+    if name != "collect_cycle" and name not in JOBS:
+        raise KeyError(name)
+    if not cache.acquire_lock(f"job:{name}", 60 * 60):
+        return {"status": "skipped", "job": name, "detail": "Another run is already in progress"}
+    try:
+        if name == "collect_cycle":
+            results = {}
+            for child in CYCLE_JOBS:
+                try:
+                    results[child] = run_job(child)
+                except Exception as exc:
+                    logger.exception("Job %s failed inside the collection cycle", child)
+                    results[child] = {"status": "error", "job": child, "detail": str(exc)[:500]}
+            _execute_cycle_row(results)
+            cache.delete_prefix("dash:")
+            return {"status": "success", "job": name, "result": results}
+        return _execute(name)
+    finally:
+        cache.release_lock(f"job:{name}")
+
+
+def _execute_cycle_row(results: dict) -> None:
+    init_db()
+    failed = [name for name, item in results.items() if item.get("status") == "error"]
+    with session_scope() as db:
+        db.add(
+            JobRun(
+                name="collect_cycle",
+                started_at=utcnow(),
+                finished_at=utcnow(),
+                status="error" if failed else "success",
+                detail=json.dumps({"failed": failed, "jobs": list(results)}, default=str)[:4000],
+            )
+        )

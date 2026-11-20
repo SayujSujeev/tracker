@@ -33,6 +33,9 @@ os.environ["GREYNOISE_API_KEY"] = ""
 os.environ["SHODAN_API_KEY"] = ""
 os.environ["TEAMS_WEBHOOK_URL"] = ""
 os.environ["NVD_API_KEY"] = ""
+os.environ["LOOKALIKE_LIVE_CHECKS"] = "false"
+os.environ["TOR_ENABLED"] = "false"
+os.environ["COLLECT_INTERVAL_HOURS"] = "4"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

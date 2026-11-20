@@ -44,6 +44,14 @@ class Settings(BaseSettings):
     shodan_api_key: str = ""
     nvd_api_key: str = ""
     teams_webhook_url: str = ""
+    collect_interval_hours: int = 4
+    inventory_monitor_top_n: int = 500
+    inventory_cpe_lookup_limit: int = 40
+    dashboard_refresh_minutes: int = 5
+    article_fetch_max_bytes: int = 1_500_000
+    lookalike_live_checks: bool = False
+    tor_enabled: bool = False
+    tor_proxy_url: str = ""
 
     model_config = SettingsConfigDict(
         env_file=str(ROOT / ".env"),
@@ -77,6 +85,10 @@ class Settings(BaseSettings):
             found.append("SEED_DEMO must be false when ENV is production")
         if self.darkweb_scope not in {"focused", "all"}:
             found.append("DARKWEB_SCOPE must be focused or all")
+        if self.collect_interval_hours < 1 or self.collect_interval_hours > 24:
+            found.append("COLLECT_INTERVAL_HOURS must be between 1 and 24")
+        if self.inventory_monitor_top_n < 1:
+            found.append("INVENTORY_MONITOR_TOP_N must be at least 1")
         return found
 
 

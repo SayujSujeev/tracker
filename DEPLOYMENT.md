@@ -63,7 +63,7 @@ Enrichment sends only routable indicators that were already collected, and only 
 
 Shodan and VirusTotal calls are lookups of indicators the platform already holds. The product does not submit URLs for detonation and does not query exploit kits.
 
-NVD is polled for a two-day publication window, keeping one modest page, and filtered to CVSS 8+ or watched vendors. The CISA KEV catalog is downloaded from the official JSON file. KEV `requiredAction` text is stored as mitigation.
+NVD is polled by `lastModStartDate` since the previous successful run, with the API key when `NVD_API_KEY` is set and on the public rate limit when it is empty. A rejected key is recorded and is not stripped for a silent retry. Results stay filtered to CVSS 8+ or watched vendors. The CISA KEV catalog is diffed by catalog version. KEV `requiredAction` text is stored as mitigation. Collection runs every `COLLECT_INTERVAL_HOURS` (default 4).
 
 ## Dark-web scope
 

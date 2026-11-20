@@ -56,11 +56,16 @@ def collect_news(db: Session) -> dict:
             if getattr(parsed, "bozo", False) and not parsed.entries:
                 raise ValueError(getattr(parsed, "bozo_exception", "Unreadable feed"))
             ingested = 0
+            newest = ""
             for entry in parsed.entries[:50]:
                 link = (getattr(entry, "link", "") or "").strip()
                 title = _plain(getattr(entry, "title", "") or "")
                 if not link or not title:
                     continue
+                if not newest:
+                    newest = link
+                if feed.last_seen_entry and link == feed.last_seen_entry:
+                    break
                 body = _plain(getattr(entry, "content", [{}])[0].get("value", "") if getattr(entry, "content", None) else "")
                 summary = _plain(getattr(entry, "summary", "") or body[:500])
                 status = ingest_article(
@@ -84,6 +89,8 @@ def collect_news(db: Session) -> dict:
             feed.items_ingested = (feed.items_ingested or 0) + ingested
             feed.last_status = "ok"
             feed.last_error = ""
+            if newest:
+                feed.last_seen_entry = newest[:1000]
         except Exception as exc:
             logger.warning("Feed %s failed: %s", feed.name, exc)
             feed.last_status = "error"

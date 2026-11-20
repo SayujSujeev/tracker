@@ -252,9 +252,10 @@ def _table(data: list[list[str]]):
     return table
 
 
-def excel_report(db: Session) -> bytes:
+def excel_report(db: Session, since: datetime | None = None) -> bytes:
     book = Workbook()
-    summary = dashboard(db, SearchFilters())
+    filters = SearchFilters(date_from=since, page_size=200)
+    summary = dashboard(db, filters)
     sheet = book.active
     sheet.title = "Summary"
     for key in ("total_articles", "total_incidents", "total_iocs", "critical_cves", "darkweb_mentions"):
@@ -265,15 +266,19 @@ def excel_report(db: Session) -> bytes:
         sheet.append([item["name"], item["sector"], item["score"] if "score" in item else item["risk_score"], item["risk_level"]])
     cve_sheet = book.create_sheet("CVEs")
     cve_sheet.append(["cve_id", "cvss", "kev", "ransomware_use", "risk_level", "mitigation"])
-    for item in list_cves(db, SearchFilters(page_size=200), critical_only=True)["items"]:
+    for item in list_cves(db, filters, critical_only=True)["items"]:
         cve_sheet.append([item["cve_id"], item["cvss"], item["kev"], item["ransomware_use"], item["risk_level"], item["mitigation"]])
     phish = book.create_sheet("Phishing")
-    phish.append(["value", "brand", "classification", "confidence", "reason"])
-    for item in list_phishing(db, SearchFilters(page_size=200))["items"]:
-        phish.append([item["value"], item["brand"], item["classification"], item["confidence"], item["reason"]])
+    phish.append(["value", "brand", "classification", "confidence", "reason", "country"])
+    impersonation = book.create_sheet("Impersonation")
+    impersonation.append(["value", "brand", "classification", "confidence", "reason", "country"])
+    for item in list_phishing(db, filters)["items"]:
+        row = [item["value"], item["brand"], item["classification"], item["confidence"], item["reason"], item.get("country", "")]
+        phish.append(row)
+        impersonation.append(row)
     dark = book.create_sheet("DarkWeb")
     dark.append(["discovered_at", "type", "title", "country", "actor", "email_domain", "exposure_count", "verified"])
-    for item in list_darkweb(db, SearchFilters(page_size=200))["items"]:
+    for item in list_darkweb(db, filters)["items"]:
         dark.append(
             [
                 item["discovered_at"],
@@ -288,7 +293,10 @@ def excel_report(db: Session) -> bytes:
         )
     ioc_sheet = book.create_sheet("IOCs")
     ioc_sheet.append(["type", "value", "first_seen", "last_seen", "risk_level", "actor", "exportable", "demo"])
-    for ioc in db.scalars(select(IOC).order_by(IOC.last_seen.desc()).limit(1000)).all():
+    ioc_stmt = select(IOC).order_by(IOC.last_seen.desc()).limit(1000)
+    if since is not None:
+        ioc_stmt = ioc_stmt.where(IOC.last_seen >= since)
+    for ioc in db.scalars(ioc_stmt).all():
         if ioc.demo and not settings.demo_enabled:
             continue
         ioc_sheet.append([ioc.ioc_type, ioc.value, iso(ioc.first_seen), iso(ioc.last_seen), ioc.risk_level, ioc.actor_name, ioc.exportable, ioc.demo])
@@ -315,6 +323,10 @@ def parse_since(value: str | None) -> datetime | None:
         return None
     if value == "today":
         return start_of_today()
+    if value in {"7d", "7days", "last7"}:
+        from app.timeutil import utcnow
+
+        return utcnow() - timedelta(days=7)
     from app.timeutil import parse_iso
 
     return parse_iso(value)

@@ -49,6 +49,16 @@ Only routable network indicators and file hashes are marked exportable. Document
 | `incidents` | Brand-linked cases | `dedup_key` unique, `severity`, `brand_id`, `article_id`, `actor_name`, `opened_at` |
 | `risk_assessments` | Latest explained score | Unique (`subject_type`, `subject_key`). `score`, `level`, `explanation` |
 | `job_runs` | Scheduler history | `name`, `status`, `started_at`, `finished_at`, `detail` |
+| `provider_health` | Provider status without key values | `provider`, `configured`, `status`, `http_status`, `last_success_at` |
+| `collection_cursors` | Incremental collection markers | `name`, `value` |
+| `intel_sources` | Disclosure sources, disabled by default | `name`, `kind`, `enabled`, `last_status` |
+| `applications` | Endpoint software inventory | `normalized_name`, `normalized_vendor`, `tier`, `total_endpoints`, `cpe_vendor`, `cpe_product` |
+| `application_aliases` | Raw names and must-watch aliases | unique on application + alias |
+| `application_raw_rows` | Mapping back to inventory rows | endpoints and versions per raw name |
+| `application_cves` | CVE matches | `match_type`, `confidence`, `is_kev`, `version_unverified` |
+| `application_articles` | News linked to an application | unique on application + article |
+| `application_iocs` | Indicators linked to an application | unique on application + indicator |
+| `import_reports` | Latest inventory import summary | `rows_read`, `merged`, `report` |
 
 `darkweb_mentions.excerpt` is passed through redaction before insert. Onion URLs are dropped. Password and combo-list text is replaced. `email_domain` stores a corporate domain, not a mailbox.
 

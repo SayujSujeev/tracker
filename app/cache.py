@@ -64,6 +64,30 @@ class Cache:
         except Exception:
             logger.warning("Redis delete failed for prefix %s", prefix, exc_info=True)
 
+    def acquire_lock(self, name: str, ttl: int) -> bool:
+        key = f"lock:{name}"
+        if self._redis is not None:
+            try:
+                return bool(self._redis.set(key, "1", nx=True, ex=ttl))
+            except Exception:
+                logger.warning("Redis lock failed for %s", name)
+        now = time.time()
+        current = self._memory.get(key)
+        if current and current[0] > now:
+            return False
+        self._memory[key] = (now + ttl, "1")
+        return True
+
+    def release_lock(self, name: str) -> None:
+        key = f"lock:{name}"
+        self._memory.pop(key, None)
+        if self._redis is None:
+            return
+        try:
+            self._redis.delete(key)
+        except Exception:
+            logger.warning("Redis unlock failed for %s", name)
+
     @property
     def backend(self) -> str:
         return "redis" if self._redis is not None else "memory"

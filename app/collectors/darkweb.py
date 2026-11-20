@@ -75,49 +75,49 @@ def _industry_from_activity(activity: str) -> str:
     return ""
 
 
-def collect_darkweb(db: Session) -> dict:
-    payload = fetch_json(RECENT_VICTIMS, max_bytes=8_000_000, limiter=RANSOM_LIMITER)
-    if isinstance(payload, dict):
-        rows = payload.get("victims") or payload.get("data") or []
-    else:
-        rows = payload
+def store_claim_rows(db: Session, rows, *, source_name: str) -> dict:
+    if isinstance(rows, dict):
+        rows = rows.get("victims") or rows.get("data") or rows.get("posts") or []
     brands = db.scalars(select(Brand).where(Brand.active.is_(True))).all()
     stored = skipped = 0
     for item in rows:
         if not isinstance(item, dict):
             continue
-        victim = redact(str(item.get("victim") or ""))[:300]
+        victim = redact(str(item.get("victim") or item.get("post_title") or item.get("title") or ""))[:300]
         group = str(item.get("group") or item.get("group_name") or "")[:160]
         country = canonical_country(item.get("country") or "") or ISO2_TO_NAME.get(str(item.get("country") or "").upper(), "")
         activity = str(item.get("activity") or item.get("sector") or "")
         industry = _industry_from_activity(activity)
-        description = redact(str(item.get("description") or ""))[:500]
-        discovered = parse_iso(str(item.get("discovered") or "")) or utcnow()
+        description = redact(str(item.get("description") or item.get("excerpt") or ""))[:500]
+        discovered = parse_iso(str(item.get("discovered") or item.get("discovered_at") or "")) or utcnow()
         domain = str(item.get("domain") or "").lower().strip()
+        if " " in domain or "@" in domain:
+            domain = ""
         text = " ".join([victim, description, domain, activity, group])
         hits = match_brands(brands, text, threat=True)
         brand_hit = hits[0] if hits else None
         focused = settings.darkweb_scope != "all"
         relevant = bool(brand_hit) or country in ISO2_TO_NAME.values() or industry in PRIORITY_INDUSTRIES
-        if focused and not relevant:
+        if focused and not relevant and source_name == "ransomware.live":
             skipped += 1
             continue
         if not victim:
             skipped += 1
             continue
-        external = _external_id(group, victim, discovered.isoformat())
+        external = _external_id(group, victim, discovered.date().isoformat())
         if db.scalar(select(DarkWebMention).where(DarkWebMention.external_id == external)):
+            skipped += 1
             continue
         actor = _resolve_actor(db, group) if group else None
         if actor:
             actor.last_seen = discovered
         public_url = safe_url(str(item.get("url") or ""))
-        if "ransomware.live" not in public_url:
+        if source_name == "ransomware.live" and "ransomware.live" not in public_url:
             public_url = PUBLIC_PORTAL
         mention = DarkWebMention(
             external_id=external,
             source_type="ransomware_claim",
-            source_name="ransomware.live",
+            source_name=source_name[:200],
             title=f"Unverified claim: {victim}"[:300],
             url=public_url,
             excerpt=description or "Attacker-claimed victim record from a public disclosure feed. The leak site was not accessed.",
@@ -126,7 +126,7 @@ def collect_darkweb(db: Session) -> dict:
             industry=industry,
             actor_name=actor.name if actor else group,
             mention_type="ransomware_claim",
-            email_domain=domain if "." in domain and " " not in domain else "",
+            email_domain=domain if "." in domain else "",
             brand_id=brand_hit.brand.id if brand_hit else None,
             brand_names=[hit.brand.name for hit in hits[:5]],
             discovered_at=discovered,
@@ -138,7 +138,18 @@ def collect_darkweb(db: Session) -> dict:
         if brand_hit:
             record_darkweb_incident(db, mention, brand_hit.brand, severity="high")
         stored += 1
-    return {"stored": stored, "skipped": skipped, "received": len(rows)}
+    return {"stored": stored, "skipped": skipped, "received": len(rows) if isinstance(rows, list) else 0}
+
+
+def collect_darkweb(db: Session) -> dict:
+    from app.collectors.sources import collect_enabled_sources
+
+    return collect_enabled_sources(db)
+
+
+def collect_ransomware_live(db: Session) -> dict:
+    payload = fetch_json(RECENT_VICTIMS, max_bytes=8_000_000, limiter=RANSOM_LIMITER)
+    return store_claim_rows(db, payload, source_name="ransomware.live")
 
 
 def ingest_observation(db: Session, payload: dict, *, demo: bool = False) -> DarkWebMention:

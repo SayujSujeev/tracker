@@ -1,13 +1,8 @@
 # Alshaya TIP cron example. Prefer the scheduler container when using Docker.
-# Install with: crontab deploy/cron/tip.cron
+# COLLECT_INTERVAL_HOURS defaults to 4. Install with: crontab deploy/cron/tip.cron
 SHELL=/bin/bash
 PATH=/usr/local/bin:/usr/bin:/bin
-0 * * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py news >> /opt/alshaya-tip/logs/cron.log 2>&1
-0 */6 * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py cve >> /opt/alshaya-tip/logs/cron.log 2>&1
-15 */6 * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py kev >> /opt/alshaya-tip/logs/cron.log 2>&1
-0 */2 * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py darkweb >> /opt/alshaya-tip/logs/cron.log 2>&1
-30 * * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py enrich >> /opt/alshaya-tip/logs/cron.log 2>&1
-15 6 * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py phishing >> /opt/alshaya-tip/logs/cron.log 2>&1
+0 */4 * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py collect_cycle >> /opt/alshaya-tip/logs/cron.log 2>&1
 30 7 * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py risk_refresh >> /opt/alshaya-tip/logs/cron.log 2>&1
 0 8 * * * cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py teams_summary >> /opt/alshaya-tip/logs/cron.log 2>&1
 0 4 * * 0 cd /opt/alshaya-tip && /opt/alshaya-tip/.venv/bin/python scripts/job.py brand_discovery >> /opt/alshaya-tip/logs/cron.log 2>&1

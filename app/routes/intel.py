@@ -76,15 +76,31 @@ class FeedPatch(BaseModel):
     notes: str | None = None
 
 
+def _end_of_day(value: str | None):
+    parsed = parse_iso(value)
+    if parsed and value and "T" not in value.strip() and len(value.strip()) <= 10:
+        return parsed.replace(hour=23, minute=59, second=59)
+    return parsed
+
+
 def _filters(
     q: str | None = None,
     brand: str | None = None,
     country: str | None = None,
     source: str | None = None,
     industry: str | None = None,
+    severity: str | None = None,
+    application: str | None = None,
+    kev_only: bool = False,
     date_from: str | None = None,
     date_to: str | None = None,
     ioc_type: str | None = None,
+    tier: str | None = None,
+    category: str | None = None,
+    vendor: str | None = None,
+    min_confidence: float | None = None,
+    status: str | None = None,
+    sort: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
 ) -> SearchFilters:
@@ -94,9 +110,18 @@ def _filters(
         country=country,
         source=source,
         industry=industry,
+        severity=severity,
+        application=application,
+        kev_only=kev_only,
         date_from=parse_iso(date_from),
-        date_to=parse_iso(date_to),
+        date_to=_end_of_day(date_to),
         ioc_type=ioc_type,
+        tier=tier,
+        category=category,
+        vendor=vendor,
+        min_confidence=min_confidence,
+        status=status,
+        sort=sort,
         page=page,
         page_size=page_size,
     )
@@ -290,3 +315,41 @@ def patch_feed(
         feed.notes = body.notes[:1000]
     audit(db, principal, "update_feed", feed.name, "", client_ip(request))
     return {"id": feed.id, "enabled": feed.enabled, "url": feed.url}
+
+
+@router.get("/filters/options")
+def filter_options(db: Session = Depends(get_db), _: Principal = Depends(require(READ_ROLES))):
+    from app.models import Application, Article, Brand
+    from app.tagging import MENA_COUNTRIES, PRIORITY_INDUSTRIES
+
+    brands = db.scalars(select(Brand.name).where(Brand.active.is_(True)).order_by(Brand.name)).all()
+    sources = [item for item in db.scalars(select(Article.source).distinct()).all() if item]
+    applications = db.scalars(
+        select(Application.name)
+        .where(Application.active.is_(True), Application.tier == "monitored")
+        .order_by(Application.total_endpoints.desc())
+        .limit(500)
+    ).all()
+    vendors = db.scalars(select(Application.vendor).where(Application.vendor != "").distinct()).all()
+    return {
+        "brands": list(brands),
+        "applications": list(applications),
+        "countries": list(MENA_COUNTRIES),
+        "industries": sorted(PRIORITY_INDUSTRIES),
+        "severities": ["critical", "high", "medium", "low", "informational"],
+        "sources": sorted(set(sources)),
+        "tiers": ["monitored", "low_priority", "ignored"],
+        "categories": [
+            "endpoint_security",
+            "remote_access",
+            "browser",
+            "runtime",
+            "office_productivity",
+            "database",
+            "os_package",
+            "runtime_redistributable",
+            "other",
+        ],
+        "vendors": sorted({item for item in vendors if item})[:200],
+        "statuses": ["legitimate", "suspicious", "malicious"],
+    }

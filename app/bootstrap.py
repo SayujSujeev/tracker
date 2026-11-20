@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.collectors.brands import slugify
 from app.config import settings
+from app.collectors.sources import ensure_sources
 from app.models import (
     ActorTechnique,
     ApiKey,
@@ -363,6 +364,7 @@ def bootstrap(db: Session) -> None:
     for problem in problems:
         logger.warning("%s", problem)
     seed_reference(db)
+    ensure_sources(db)
     ensure_admin(db)
     ensure_api_key(db)
     try:

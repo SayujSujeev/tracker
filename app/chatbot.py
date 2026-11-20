@@ -32,18 +32,23 @@ logger = logging.getLogger(__name__)
 HELP = (
     "Ask for brand threats over a time window, dark-web mentions, ransomware claims by country, "
     "phishing domains, brands mentioned this month, a Sentinel watchlist, critical CVEs by industry, "
-    "actors by industry, credential-exposure alerts, or a brand risk score."
+    "actors by industry, credential-exposure alerts, a brand risk score, IOCs for a CVE or actor, "
+    "CVEs affecting an application, which applications an article affects, or an Excel export."
 )
 
 
-def _result(intent: str, answer: str, records: list[dict] | None = None, columns: list[str] | None = None, download: str | None = None) -> dict:
-    return {
+def _result(intent: str, answer: str, records: list[dict] | None = None, columns: list[str] | None = None, download: str | None = None, excel_base64: str | None = None, filename: str | None = None) -> dict:
+    payload = {
         "intent": intent,
         "answer": answer,
         "records": records or [],
         "columns": columns or (list(records[0].keys()) if records else []),
         "download": download,
     }
+    if excel_base64:
+        payload["excel_base64"] = excel_base64
+        payload["filename"] = filename or "analyst_report.xlsx"
+    return payload
 
 
 def _brand_or_error(db: Session, name: str) -> tuple[object | None, dict | None]:
@@ -57,6 +62,11 @@ def answer_question(db: Session, question: str) -> dict:
     text = (question or "").strip()
     if not text:
         return _result("help", HELP)
+    urls = re.findall(r"https?://[^\s<>'\"]+", text)
+    if urls and re.search(r"(?i)\b(ioc|iocs|report|excel|indicator)", text):
+        return _article_urls(db, urls, text)
+    if len(text) > 500 and not urls and re.search(r"(?i)\b(ioc|report|cve-)", text):
+        return _article_urls(db, [], text)
     routed = _rules(db, text)
     if routed:
         return routed
@@ -66,6 +76,12 @@ def answer_question(db: Session, question: str) -> dict:
         routed = _rules(db, rebuilt)
         if routed:
             return routed
+    if re.search(r"(?i)\b(ioc|cve|application|excel)\b", text):
+        return _result(
+            "clarify",
+            "I need a clearer target. Ask for IOCs for a CVE, malware, or actor; CVEs affecting an application; "
+            "which applications are affected by an article URL or CVE; or export the last 7 days as Excel.",
+        )
     return _result("unknown", HELP)
 
 
@@ -81,6 +97,10 @@ def _rules(db: Session, text: str) -> dict | None:
         (r"(?i)critical cves affecting (?P<industry>.+?)\s*\??$", _cves),
         (r"(?i)threat actors targeting (?P<industry>.+?)\s*\??$", _actors),
         (r"(?i)leaked credentials", _credentials),
+        (r"(?i)export last 7 days", _export_week),
+        (r"(?i)iocs for (?P<subject>.+?)\s*\??$", _iocs_subject),
+        (r"(?i)which of our applications are affected by (?P<subject>.+?)\s*\??$", _apps_affected),
+        (r"(?i)(?<!critical )cves affecting (?P<application>.+?)\s*\??$", _app_cves),
         (r"(?i)iocs related to (?P<brand>.+?)\s*\??$", _iocs_brand),
         (r"(?i)iocs from (?P<country>.+?)\s*\??$", _iocs_country),
         (r"(?i)^(help|what can i ask)\??$", lambda db, match, raw: _result("help", HELP)),
@@ -303,6 +323,92 @@ def _iocs_country(db: Session, match, raw: str) -> dict:
         for item in page["items"]
     ]
     return _result("iocs_country", f"{page['total']} indicator(s) are tagged {country}.", records)
+
+
+def _article_urls(db: Session, urls: list[str], text: str) -> dict:
+    from app.article_report import reports_from_urls
+    from app.redact import redact
+
+    pasted = text if not urls and len(text) > 500 else ""
+    result = reports_from_urls(db, urls, pasted=pasted)
+    if "report" not in result:
+        return _result("clarify", redact(result["answer"]))
+    report = result["report"]
+    return _result(
+        "article_report",
+        redact(result["answer"]),
+        [{"articles": report["articles"], "iocs": report["ioc_count"], "cves": report["cve_count"]}],
+        excel_base64=report["excel_base64"],
+        filename=report["filename"],
+    )
+
+
+def _iocs_subject(db: Session, match, raw: str) -> dict:
+    subject = match.group("subject").strip(" ?.")
+    page = list_iocs(db, SearchFilters(q=subject, page_size=50))
+    records = [
+        {"type": item["ioc_type"], "value": item["value"], "last_seen": item["last_seen"], "level": item["risk_level"]}
+        for item in page["items"]
+    ]
+    return _result("iocs_subject", f"{page['total']} stored indicator(s) match {subject}. Passwords are not included.", records)
+
+
+def _app_cves(db: Session, match, raw: str) -> dict:
+    from app.inventory import find_application
+    from app.models import ApplicationCve
+
+    name = match.group("application").strip(" ?.")
+    app = find_application(db, name)
+    if app is None:
+        return _result("clarify", f"No application matches '{name}'. Import the inventory or use the monitored product name.")
+    rows = db.scalars(select(ApplicationCve).where(ApplicationCve.application_id == app.id).order_by(ApplicationCve.cvss.desc())).all()
+    records = [
+        {"cve": row.cve_id, "cvss": row.cvss, "kev": row.is_kev, "confidence": row.confidence, "match": row.match_type, "version_unverified": row.version_unverified}
+        for row in rows[:50]
+    ]
+    return _result(
+        "application_cves",
+        f"{len(records)} CVE match(es) for {app.name} on {app.total_endpoints} endpoints. Versions are unverified.",
+        records,
+    )
+
+
+def _apps_affected(db: Session, match, raw: str) -> dict:
+    from app.models import Application, ApplicationCve
+
+    subject = match.group("subject").strip(" ?.")
+    cve_ids = re.findall(r"CVE-\d{4}-\d{4,7}", subject, flags=re.I)
+    apps = []
+    if cve_ids:
+        apps = db.scalars(
+            select(Application)
+            .join(ApplicationCve, ApplicationCve.application_id == Application.id)
+            .where(ApplicationCve.cve_id.in_([item.upper() for item in cve_ids]))
+        ).all()
+    else:
+        from app.inventory import word_hit
+
+        apps = [app for app in db.scalars(select(Application).where(Application.tier == "monitored")).all() if word_hit(subject, app.name)]
+    records = [{"application": app.name, "vendor": app.vendor, "endpoints": app.total_endpoints, "tier": app.tier, "risk": app.risk_score} for app in apps]
+    if not records:
+        return _result("applications_affected", f"No monitored application is linked to {subject}.", [])
+    return _result("applications_affected", f"{len(records)} monitored application(s) overlap {subject}.", records)
+
+
+def _export_week(db: Session, match, raw: str) -> dict:
+    import base64
+
+    from app.exporters import excel_report
+
+    payload = excel_report(db, since=utcnow() - timedelta(days=7))
+    return _result(
+        "excel_export",
+        "Excel workbook for the last 7 days is ready. Ransomware rows remain unverified claims.",
+        [],
+        download="/api/v1/exports/excel?since=7d",
+        excel_base64=base64.b64encode(payload).decode("ascii"),
+        filename="last_7_days.xlsx",
+    )
 
 
 def _from_slots(original: str, slots: dict) -> str:

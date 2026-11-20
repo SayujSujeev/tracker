@@ -1,4 +1,4 @@
-# Registers hourly collection and the 08:00 Teams brief.
+# Registers collection every 4 hours (COLLECT_INTERVAL_HOURS) and the 08:00 Teams brief.
 # Run from an elevated PowerShell prompt after the virtual environment exists.
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
@@ -19,8 +19,8 @@ function Register-TipTask {
     Write-Host "Registered $Name"
 }
 
-$Hourly = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration ([TimeSpan]::MaxValue)
-Register-TipTask -Name "AlshayaTIP-News" -Job "news" -Trigger $Hourly
+$EveryFourHours = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 4) -RepetitionDuration ([TimeSpan]::MaxValue)
+Register-TipTask -Name "AlshayaTIP-Collect" -Job "collect_cycle" -Trigger $EveryFourHours
 
 $DailyTeams = New-ScheduledTaskTrigger -Daily -At "08:00"
 Register-TipTask -Name "AlshayaTIP-Teams" -Job "teams_summary" -Trigger $DailyTeams

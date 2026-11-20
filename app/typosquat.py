@@ -16,6 +16,8 @@ BAIT_WORDS = (
     "sso",
     "update",
     "support",
+    "gift-card",
+    "giftcard",
     "wallet",
     "o365",
     "office365",
@@ -32,6 +34,8 @@ BAIT_TEMPLATES = (
     "login-{label}.com",
     "secure-{label}.com",
     "{label}-rewards-login.com",
+    "{label}-gift-card.com",
+    "support-{label}.com",
 )
 
 
@@ -117,7 +121,7 @@ def generate_candidates(name: str, domains: list[str], *, limit: int = 40) -> li
         parts = domain.lower().split(".")
         if len(parts) >= 2:
             tlds.append("." + ".".join(parts[1:]))
-    for tld in dict.fromkeys(tlds + [".net", ".org", ".ae", ".sa", ".com.kw"]):
+    for tld in dict.fromkeys(tlds + [".net", ".org", ".info", ".shop", ".store", ".ae", ".sa", ".com.kw", ".com.sa", ".co.ae"]):
         value = label + tld
         if value not in seen:
             seen.add(value)

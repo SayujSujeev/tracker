@@ -6,7 +6,7 @@ The platform does not connect to Tor, crawl criminal marketplaces, store passwor
 
 ## What it covers
 
-1. Threat news from public RSS and advisory feeds, hourly.
+1. Threat news from public RSS and advisory feeds, every `COLLECT_INTERVAL_HOURS` (default 4).
 2. Indicator extraction for addresses, domains, URLs, mail, hashes, CVEs, YARA rule names, malware families, and actor names.
 3. NVD and CISA KEV tracking, with CVSS, exploitation flags, references, and vendor mitigation text.
 4. Brand registry for the Alshaya portfolio, analyst-added brands, and discovery from the public brand pages.
@@ -83,6 +83,10 @@ The chat answers these directly:
 - Show threat actors targeting retail
 - Show all leaked credentials for monitored brands
 - What is the current risk score for Starbucks?
+- IOCs for a CVE, malware family, or actor
+- CVEs affecting an application in the endpoint inventory
+- Which of our applications are affected by an article or CVE
+- Export the last 7 days as Excel
 
 Credential answers are exposure counts and corporate domains. They never return a password.
 

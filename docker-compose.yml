@@ -32,6 +32,15 @@ services:
       SEED_DEMO: "false"
       DATABASE_URL: postgresql+psycopg://tip:${POSTGRES_PASSWORD:-change-me}@postgres:5432/tip
       REDIS_URL: redis://redis:6379/0
+      COLLECT_INTERVAL_HOURS: ${COLLECT_INTERVAL_HOURS:-4}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}
+      OTX_API_KEY: ${OTX_API_KEY:-}
+      ABUSEIPDB_API_KEY: ${ABUSEIPDB_API_KEY:-}
+      GREYNOISE_API_KEY: ${GREYNOISE_API_KEY:-}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
+      TOR_ENABLED: ${TOR_ENABLED:-false}
+      TOR_PROXY_URL: ${TOR_PROXY_URL:-socks5h://tor:9050}
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,6 +51,7 @@ services:
     volumes:
       - tipdata:/app/data
       - tiplogs:/app/logs
+      - ./data/inputs:/app/data/inputs:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 15s
@@ -58,12 +68,26 @@ services:
       SEED_DEMO: "false"
       DATABASE_URL: postgresql+psycopg://tip:${POSTGRES_PASSWORD:-change-me}@postgres:5432/tip
       REDIS_URL: redis://redis:6379/0
+      COLLECT_INTERVAL_HOURS: ${COLLECT_INTERVAL_HOURS:-4}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}
+      OTX_API_KEY: ${OTX_API_KEY:-}
+      ABUSEIPDB_API_KEY: ${ABUSEIPDB_API_KEY:-}
+      GREYNOISE_API_KEY: ${GREYNOISE_API_KEY:-}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
+      TOR_ENABLED: ${TOR_ENABLED:-false}
+      TOR_PROXY_URL: ${TOR_PROXY_URL:-socks5h://tor:9050}
     depends_on:
       api:
         condition: service_healthy
     volumes:
       - tipdata:/app/data
       - tiplogs:/app/logs
+      - ./data/inputs:/app/data/inputs:ro
+    restart: unless-stopped
+
+  tor:
+    image: osminogin/tor-simple
     restart: unless-stopped
 
   frontend:
@@ -71,6 +95,7 @@ services:
     command: python -m streamlit run frontend/streamlit_app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
     environment:
       TIP_API_URL: http://api:8000
+      DASHBOARD_REFRESH_MINUTES: ${DASHBOARD_REFRESH_MINUTES:-5}
     depends_on:
       api:
         condition: service_healthy

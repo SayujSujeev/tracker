@@ -37,13 +37,35 @@ engine = _build_engine()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
+def _add_missing_columns() -> None:
+    """Add new columns on existing installations. Tables are never dropped."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    additions = {
+        "feeds": {"last_seen_entry": "VARCHAR(1000) DEFAULT ''"},
+        "impersonations": {"country": "VARCHAR(80) DEFAULT ''"},
+    }
+    for table, columns in additions.items():
+        if table not in inspector.get_table_names():
+            continue
+        existing = {column["name"] for column in inspector.get_columns(table)}
+        for name, ddl in columns.items():
+            if name in existing:
+                continue
+            with engine.begin() as connection:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
 def init_db() -> None:
     from app import models  # noqa: F401
 
     from pathlib import Path
 
     Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
+    Path(settings.data_dir, "inputs").mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    _add_missing_columns()
 
 
 @contextmanager

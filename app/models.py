@@ -65,6 +65,7 @@ class Feed(Base):
     last_polled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_status: Mapped[str] = mapped_column(String(32), default="never")
     last_error: Mapped[str] = mapped_column(Text, default="")
+    last_seen_entry: Mapped[str] = mapped_column(String(1000), default="")
     items_ingested: Mapped[int] = mapped_column(Integer, default=0)
 
 
@@ -271,6 +272,7 @@ class Impersonation(Base):
     confidence: Mapped[float] = mapped_column(Float, default=0)
     reason: Mapped[str] = mapped_column(Text, default="")
     resolves: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    country: Mapped[str] = mapped_column(String(80), default="", index=True)
     first_seen: Mapped[datetime] = mapped_column(DateTime, default=_now)
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
     source: Mapped[str] = mapped_column(String(80), default="typosquat-scan")
@@ -317,3 +319,134 @@ class JobRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="running", index=True)
     detail: Mapped[str] = mapped_column(Text, default="")
+
+
+class ProviderHealth(Base):
+    __tablename__ = "provider_health"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    configured: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    status: Mapped[str] = mapped_column(String(32), default="not_configured")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class CollectionCursor(Base):
+    __tablename__ = "collection_cursors"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class IntelSource(Base):
+    __tablename__ = "intel_sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), unique=True)
+    kind: Mapped[str] = mapped_column(String(32), default="clearnet", index=True)
+    url: Mapped[str] = mapped_column(Text, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    last_status: Mapped[str] = mapped_column(String(32), default="never")
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    items_stored: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Application(Base):
+    __tablename__ = "applications"
+    __table_args__ = (UniqueConstraint("normalized_name", "normalized_vendor", name="uq_application_identity"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), index=True)
+    normalized_name: Mapped[str] = mapped_column(String(300), index=True)
+    vendor: Mapped[str] = mapped_column(String(300), default="unknown", index=True)
+    normalized_vendor: Mapped[str] = mapped_column(String(300), default="unknown", index=True)
+    category: Mapped[str] = mapped_column(String(40), default="other", index=True)
+    criticality: Mapped[int] = mapped_column(Integer, default=1)
+    total_endpoints: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    max_versions: Mapped[int] = mapped_column(Integer, default=0)
+    tier: Mapped[str] = mapped_column(String(32), default="low_priority", index=True)
+    monitored: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    muted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    tier_locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    cpe_vendor: Mapped[str] = mapped_column(String(200), default="")
+    cpe_product: Mapped[str] = mapped_column(String(200), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    risk_score: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    risk_level: Mapped[str] = mapped_column(String(20), default="informational")
+    explanation: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class ApplicationAlias(Base):
+    __tablename__ = "application_aliases"
+    __table_args__ = (UniqueConstraint("application_id", "alias", name="uq_application_alias"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    alias: Mapped[str] = mapped_column(String(300), index=True)
+
+
+class ApplicationRaw(Base):
+    __tablename__ = "application_raw_rows"
+    __table_args__ = (UniqueConstraint("application_id", "raw_name", "raw_vendor", name="uq_application_raw"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    raw_name: Mapped[str] = mapped_column(String(400), default="")
+    raw_vendor: Mapped[str] = mapped_column(String(400), default="")
+    versions: Mapped[int] = mapped_column(Integer, default=0)
+    endpoints: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ApplicationCve(Base):
+    __tablename__ = "application_cves"
+    __table_args__ = (UniqueConstraint("application_id", "cve_id", name="uq_application_cve"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    cve_id: Mapped[str] = mapped_column(String(24), index=True)
+    match_type: Mapped[str] = mapped_column(String(20), default="keyword")
+    confidence: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    cvss: Mapped[float] = mapped_column(Float, default=0)
+    is_kev: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    version_unverified: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    first_seen: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+
+class ApplicationArticle(Base):
+    __tablename__ = "application_articles"
+    __table_args__ = (UniqueConstraint("application_id", "article_id", name="uq_application_article"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), index=True)
+
+
+class ApplicationIoc(Base):
+    __tablename__ = "application_iocs"
+    __table_args__ = (UniqueConstraint("application_id", "ioc_id", name="uq_application_ioc"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    ioc_id: Mapped[int] = mapped_column(ForeignKey("iocs.id", ondelete="CASCADE"), index=True)
+    cve_id: Mapped[str] = mapped_column(String(24), default="")
+
+
+class ImportReport(Base):
+    __tablename__ = "import_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+    rows_read: Mapped[int] = mapped_column(Integer, default=0)
+    merged: Mapped[int] = mapped_column(Integer, default=0)
+    report: Mapped[dict] = mapped_column(JSON, default=dict)

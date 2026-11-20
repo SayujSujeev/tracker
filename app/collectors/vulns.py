@@ -10,9 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.http import fetch_json
-from app.models import CVE
-from app.ratelimit import NVD_LIMITER
+from app.http import UpstreamError, fetch_json
+from app.models import CVE, CollectionCursor
+from app.provider_status import log_skip, note_exception, record
+from app.ratelimit import nvd_limiter
 from app.reference import WATCHED_VENDORS
 from app.risk import score_cve
 from app.tagging import cve_industries
@@ -39,6 +40,8 @@ def _apply_score(row: CVE) -> None:
 
 def upsert_cve(db: Session, cve_id: str, **fields) -> CVE:
     row = db.scalar(select(CVE).where(CVE.cve_id == cve_id))
+    if row is None:
+        row = next((pending for pending in db.new if isinstance(pending, CVE) and pending.cve_id == cve_id), None)
     if row is None:
         row = CVE(cve_id=cve_id, mitigation=SAFE_MITIGATION)
         db.add(row)
@@ -95,19 +98,40 @@ def _products(configurations: list) -> tuple[list[str], list[str]]:
     return sorted(vendors), sorted(products)
 
 
+def _cursor(db: Session, name: str) -> CollectionCursor:
+    row = db.scalar(select(CollectionCursor).where(CollectionCursor.name == name))
+    if row is None:
+        row = CollectionCursor(name=name, value="", updated_at=utcnow())
+        db.add(row)
+        db.flush()
+    return row
+
+
 def collect_nvd(db: Session) -> dict:
     end = utcnow()
-    start = end - timedelta(days=2)
+    cursor = _cursor(db, "nvd_last_mod")
+    start = parse_iso(cursor.value) if cursor.value else end - timedelta(days=2)
+    if start is None or end - start > timedelta(days=120):
+        start = end - timedelta(days=120)
     params = {
-        "pubStartDate": start.strftime("%Y-%m-%dT%H:%M:%S.000"),
-        "pubEndDate": end.strftime("%Y-%m-%dT%H:%M:%S.000"),
+        "lastModStartDate": start.strftime("%Y-%m-%dT%H:%M:%S.000"),
+        "lastModEndDate": end.strftime("%Y-%m-%dT%H:%M:%S.000"),
         "resultsPerPage": 50,
         "startIndex": 0,
     }
     headers = {}
-    if settings.nvd_api_key:
-        headers["apiKey"] = settings.nvd_api_key
-    payload = fetch_json(f"{NVD_URL}?{urlencode(params)}", headers=headers, max_bytes=8_000_000, limiter=NVD_LIMITER)
+    if settings.nvd_api_key.strip():
+        headers["apiKey"] = settings.nvd_api_key.strip()
+    else:
+        log_skip("nvd")
+    try:
+        payload = fetch_json(f"{NVD_URL}?{urlencode(params)}", headers=headers, max_bytes=8_000_000, limiter=nvd_limiter())
+    except UpstreamError as exc:
+        note_exception(db, "nvd", exc)
+        return {"stored": 0, "error": str(exc), "rejected": exc.status in {401, 403}}
+    except Exception as exc:
+        note_exception(db, "nvd", exc)
+        return {"stored": 0, "error": str(exc)[:300]}
     stored = 0
     for item in payload.get("vulnerabilities") or []:
         cve = item.get("cve") or {}
@@ -138,12 +162,20 @@ def collect_nvd(db: Session) -> dict:
             mitigation=SAFE_MITIGATION,
         )
         stored += 1
-    return {"stored": stored, "received": len(payload.get("vulnerabilities") or [])}
+    cursor.value = end.strftime("%Y-%m-%dT%H:%M:%S")
+    cursor.updated_at = end
+    record(db, "nvd", status="ok", success=True, detail="" if settings.nvd_api_key.strip() else "Completed without an API key")
+    return {"stored": stored, "received": len(payload.get("vulnerabilities") or []), "window_start": params["lastModStartDate"]}
 
 
 def collect_kev(db: Session) -> dict:
     payload = fetch_json(KEV_URL, max_bytes=20_000_000)
+    version = str(payload.get("catalogVersion") or payload.get("dateReleased") or "")
+    cursor = _cursor(db, "kev_catalog")
+    if version and cursor.value == version:
+        return {"stored": 0, "unchanged": True, "catalog": version}
     stored = 0
+    changed = 0
     for item in payload.get("vulnerabilities") or []:
         cve_id = item.get("cveID")
         if not cve_id:
@@ -168,5 +200,8 @@ def collect_kev(db: Session) -> dict:
             source="cisa-kev",
         )
         stored += 1
+        changed += 1
+    cursor.value = version or str(payload.get("count") or stored)
+    cursor.updated_at = utcnow()
     logger.info("KEV catalog stored %s entries", stored)
-    return {"stored": stored, "catalog": payload.get("count")}
+    return {"stored": stored, "changed": changed, "catalog": payload.get("count"), "version": version}

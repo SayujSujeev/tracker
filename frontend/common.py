@@ -88,12 +88,16 @@ def header(title: str, text: str) -> None:
     st.caption(text)
 
 
-def show_frame(records: list[dict]) -> None:
+def show_frame(records: list[dict], params: dict | None = None) -> None:
     if not records:
-        st.info("No records for this filter.")
+        named = ", ".join(f"{key}={value}" for key, value in (params or {}).items() if value not in ("", None, False) and key not in {"page", "page_size"})
+        if named:
+            st.info(f"No records match the active filters ({named}).")
+        else:
+            st.info("No records for this filter.")
         return
     frame = pd.DataFrame(records)
-    st.dataframe(frame, use_container_width=True, hide_index=True)
+    st.dataframe(frame, width="stretch", hide_index=True)
 
 
 def download_button(label: str, path: str, filename: str) -> None:
@@ -105,25 +109,60 @@ def download_button(label: str, path: str, filename: str) -> None:
     st.download_button(label, data=content, file_name=filename)
 
 
-def filters() -> dict:
-    with st.expander("Filters", expanded=False):
-        brand = st.text_input("Brand")
-        country = st.text_input("Country")
-        industry = st.text_input("Industry")
-        source = st.text_input("Source")
-        date_from = st.text_input("From (YYYY-MM-DD)")
-        date_to = st.text_input("To (YYYY-MM-DD)")
+def _options() -> dict:
+    if "filter_options" not in st.session_state:
+        try:
+            st.session_state["filter_options"] = api("GET", "/api/v1/filters/options")
+        except APIError:
+            st.session_state["filter_options"] = {}
+    return st.session_state.get("filter_options") or {}
+
+
+def _choice(label: str, options: list[str], key: str) -> str:
+    values = [""] + [item for item in options if item]
+    return st.selectbox(label, values, key=key)
+
+
+def render_sidebar_filters() -> None:
+    options = _options()
+    st.markdown("**Filters**")
+    query = st.text_input("Search", key="filter_q")
+    brand = _choice("Brand", options.get("brands") or [], "filter_brand")
+    application = _choice("Application", options.get("applications") or [], "filter_application")
+    country = _choice("Country", options.get("countries") or [], "filter_country")
+    industry = _choice("Industry", options.get("industries") or [], "filter_industry")
+    severity = _choice("Severity", options.get("severities") or [], "filter_severity")
+    source = _choice("Source", options.get("sources") or [], "filter_source")
+    kev_only = st.checkbox("KEV only", key="filter_kev")
+    use_dates = st.checkbox("Apply date range", key="filter_dates")
+    date_from = st.date_input("From", key="filter_from", disabled=not use_dates)
+    date_to = st.date_input("To", key="filter_to", disabled=not use_dates)
+    if st.button("Refresh filters"):
+        st.session_state.pop("filter_options", None)
+        st.rerun()
     params = {}
+    if query:
+        params["q"] = query
     if brand:
         params["brand"] = brand
+    if application:
+        params["application"] = application
     if country:
         params["country"] = country
     if industry:
         params["industry"] = industry
+    if severity:
+        params["severity"] = severity
     if source:
         params["source"] = source
-    if date_from:
-        params["date_from"] = f"{date_from}T00:00:00Z"
-    if date_to:
-        params["date_to"] = f"{date_to}T23:59:59Z"
-    return params
+    if kev_only:
+        params["kev_only"] = True
+    if use_dates and date_from:
+        params["date_from"] = f"{date_from.isoformat()}T00:00:00"
+    if use_dates and date_to:
+        params["date_to"] = f"{date_to.isoformat()}T23:59:59"
+    st.session_state["active_filters"] = params
+
+
+def filters() -> dict:
+    return dict(st.session_state.get("active_filters") or {})

@@ -20,7 +20,7 @@ from app.config import settings
 from app.database import init_db, session_scope
 from app.errors import AppError
 from app.logging_config import setup_logging
-from app.routes import auth, intel, ops
+from app.routes import applications, auth, intel, ops
 
 _HITS: dict[str, list[float]] = {}
 _HIT_LOCK = threading.Lock()
@@ -43,7 +43,8 @@ def create_app() -> FastAPI:
         summary="Defensive collection, brand protection, and indicator management for Alshaya Group.",
         description=(
             "Collects public reporting, tracks CVEs, scores brand risk, and exports review-before-enforcement "
-            "indicator lists. It does not access Tor, criminal marketplaces, or stolen passwords."
+            "indicator lists. Tor collection is off unless an administrator enables it. The platform does not "
+            "access criminal marketplaces or store passwords."
         ),
         docs_url=None if settings.is_production else "/docs",
         redoc_url=None if settings.is_production else "/redoc",
@@ -53,18 +54,19 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=[item.strip() for item in settings.cors_origins.split(",") if item.strip()],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type", "X-API-Key"],
     )
     application.include_router(auth.router)
     application.include_router(intel.router)
     application.include_router(ops.router)
+    application.include_router(applications.router)
 
     @application.middleware("http")
     async def protect(request: Request, call_next):
         if request.url.path != "/health":
             length = request.headers.get("content-length")
-            if length and length.isdigit() and int(length) > 1_000_000:
+            if length and length.isdigit() and int(length) > 12_000_000:
                 return JSONResponse(status_code=413, content={"detail": "Request body is too large"})
             ip = request.client.host if request.client else "unknown"
             now = time.monotonic()

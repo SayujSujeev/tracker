@@ -21,6 +21,7 @@ def _resolves(domain: str) -> bool | None:
 
 
 def scan_phishing(db: Session, *, resolve: bool = False, limit_per_brand: int = 20) -> dict:
+    from app.collectors.lookalikes import enrich_lookalikes
     created = updated = 0
     brands = db.scalars(select(Brand).where(Brand.active.is_(True))).all()
     for brand in brands:
@@ -71,4 +72,9 @@ def scan_phishing(db: Session, *, resolve: bool = False, limit_per_brand: int = 
                 if not row.brand_id:
                     row.brand_id = brand.id
                 updated += 1
-    return {"created": created, "updated": updated, "brands": len(brands)}
+    live = {}
+    try:
+        live = enrich_lookalikes(db)
+    except Exception:
+        live = {"status": "error"}
+    return {"created": created, "updated": updated, "brands": len(brands), "live": live}
