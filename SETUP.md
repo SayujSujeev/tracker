@@ -13,6 +13,9 @@ These `.gitignore` rules stay on the machine that created them:
 | Pattern | Kept off GitHub |
 | --- | --- |
 | `.env` | Local secrets and API keys |
+| `data/inputs/` | Inventory CSV and XLSX |
+| `*.bak` | Backup copies |
+| `*.zip` | Local archives |
 | `.venv/`, `venv/` | Python virtual environment |
 | `__pycache__/`, `*.py[cod]` | Compiled Python files |
 | `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/` | Test and linter caches |
