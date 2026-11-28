@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import JobRun
-from app.timeutil import iso
+from app.timeutil import iso, utcnow
 
 SCHEDULES = {
     "collect_cycle": "interval",
@@ -50,6 +50,37 @@ def collection_health(db: Session) -> list[dict]:
                 "next_run": next_run,
                 "detail": (row.detail or "")[:300] if row else "",
                 "failure": bool(row and row.status == "error"),
+                "items_new": getattr(row, "items_new", 0) if row else 0,
+                "items_updated": getattr(row, "items_updated", 0) if row else 0,
+                "duration_seconds": getattr(row, "duration_seconds", 0) if row else 0,
+                "error_text": (getattr(row, "error_text", "") or "")[:300] if row else "",
             }
         )
     return items
+
+
+def collection_freshness(db: Session) -> dict:
+    """Warn when news, CVE, and KEV have not all succeeded inside twice the interval."""
+    limit = settings.interval_delta() * 2
+    stale = []
+    newest = None
+    for name in ("news", "cve", "kev"):
+        row = db.scalar(select(JobRun).where(JobRun.name == name, JobRun.status == "success").order_by(JobRun.finished_at.desc()))
+        if row is None or row.finished_at is None or utcnow() - row.finished_at > limit:
+            stale.append(name)
+            continue
+        if newest is None or row.finished_at > newest:
+            newest = row.finished_at
+    message = ""
+    if stale:
+        message = (
+            f"No successful {', '.join(stale)} collection within {limit}. "
+            "Automatic collection needs an always-on host. Use Run now after the scheduler is up."
+        )
+    return {
+        "stale": bool(stale),
+        "stale_jobs": stale,
+        "message": message,
+        "as_of": iso(newest),
+        "interval_seconds": int(settings.interval_delta().total_seconds()),
+    }

@@ -103,7 +103,7 @@ def render() -> None:
                 _empty(params, "No indicator sightings for this view.")
             else:
                 _draw(ioc_trend, "day", "count", "Sightings", "line" if len(ioc_trend) > 1 else "bar")
-        st.subheader("Critical CVEs affecting monitored applications")
+        st.subheader("New or updated critical CVEs affecting monitored applications (last 7 days)")
         app_cves = data.get("application_critical_cves") or []
         if not app_cves:
             _empty(params, "No critical application CVEs for this view.")

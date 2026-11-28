@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Brand, Impersonation
 from app.timeutil import utcnow
+from app.upsert import upsert
 from app.typosquat import app_watch_titles, classify_domain, generate_candidates
 
 
@@ -44,34 +45,31 @@ def scan_phishing(db: Session, *, resolve: bool = False, limit_per_brand: int = 
             if resolves and result_classification == "suspicious":
                 result_confidence = min(0.9, result_confidence + 0.08)
                 result_reason += " The name resolved in DNS at scan time."
-            row = db.scalar(select(Impersonation).where(Impersonation.value == value))
+            db.flush()
             now = utcnow()
-            if row is None:
-                db.add(
-                    Impersonation(
-                        kind=kind,
-                        value=value,
-                        brand_id=brand.id,
-                        classification=result_classification,
-                        confidence=result_confidence,
-                        reason=result_reason,
-                        resolves=resolves,
-                        first_seen=now,
-                        last_seen=now,
-                        source="typosquat-scan",
-                        demo=False,
-                    )
-                )
-                created += 1
-            else:
-                row.last_seen = now
-                row.classification = result_classification
-                row.confidence = result_confidence
-                row.reason = result_reason
-                row.resolves = resolves if resolves is not None else row.resolves
-                if not row.brand_id:
-                    row.brand_id = brand.id
+            existed = db.scalar(select(Impersonation.id).where(Impersonation.value == value)) is not None
+            upsert(
+                db,
+                Impersonation,
+                keys={"value": value},
+                values={
+                    "kind": kind,
+                    "brand_id": brand.id,
+                    "classification": result_classification,
+                    "confidence": result_confidence,
+                    "reason": result_reason,
+                    "resolves": resolves,
+                    "first_seen": now,
+                    "last_seen": now,
+                    "source": "typosquat-scan",
+                    "demo": False,
+                },
+                preserve=("first_seen", "demo"),
+            )
+            if existed:
                 updated += 1
+            else:
+                created += 1
     live = {}
     try:
         live = enrich_lookalikes(db)

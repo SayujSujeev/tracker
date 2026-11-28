@@ -155,6 +155,10 @@ def seed_reference(db: Session) -> None:
                 watched=True,
                 industries=["retail", "hospitality"] if "Fortinet" in item["title"] or "fortinet" in item["description"].lower() else [],
                 published=utcnow() - timedelta(days=120),
+                last_modified=utcnow() - timedelta(days=1),
+                fetched_at=utcnow(),
+                kev_date_added=(utcnow() - timedelta(days=2)) if item["kev"] else None,
+                cvss_version="3.1",
                 references=[f"https://nvd.nist.gov/vuln/detail/{item['cve_id']}"],
                 mitigation="Apply the vendor's fixed version and follow the official advisory. This record does not contain exploit instructions.",
                 source="public-catalog-seed",
@@ -365,6 +369,9 @@ def bootstrap(db: Session) -> None:
         logger.warning("%s", problem)
     seed_reference(db)
     ensure_sources(db)
+    from app.catalog import ensure_catalog
+
+    ensure_catalog(db)
     ensure_admin(db)
     ensure_api_key(db)
     try:

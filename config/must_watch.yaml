@@ -13,6 +13,7 @@ products:
   - names: ["Microsoft 365", "Microsoft Office", "Microsoft Teams", "Outlook"]
   - names: ["7-Zip", "WinRAR"]
   - names: ["Citrix"]
-  - names: ["Veeam"]
+  - names: ["Veeam", "Veeam Backup", "Veeam ONE", "Veeam Agent"]
+  - names: ["Zoom", "Zoom Meetings", "Zoom Rooms", "Zoom Workplace", "Zoom Client"]
   - names: ["SAP"]
   - names: ["Oracle POS", "MICROS", "Oracle MICROS"]

@@ -67,6 +67,26 @@ DEFAULT_SOURCES = [
 FILE_EXTENSIONS = (".zip", ".rar", ".7z", ".exe", ".dll", ".csv", ".sql", ".pdf", ".tar", ".gz")
 
 
+def probe_source(source: IntelSource, *, confirm_tor: bool = False) -> dict:
+    """Fetch a small public response so an administrator can see whether a source answers. The body is not stored."""
+    if source.kind == "tor" and not confirm_tor:
+        return {"ok": False, "error": "Confirm that docs/DARKWEB_AND_TOR.md has been reviewed before testing a Tor source."}
+    if source.kind == "tor" and not settings.tor_enabled:
+        return {"ok": False, "error": "TOR_ENABLED is false. Tor collection stays off."}
+    if not (source.url or "").strip():
+        return {"ok": False, "error": "This source has no URL yet."}
+    try:
+        payload = fetch_bytes(source.url, max_bytes=400_000, timeout=20, proxy=settings.tor_proxy_url if source.kind == "tor" else None)
+    except Exception as exc:
+        source.last_status = "error"
+        source.last_error = str(exc)[:300]
+        return {"ok": False, "error": source.last_error}
+    source.last_status = "ok"
+    source.last_error = ""
+    source.last_success_at = utcnow()
+    return {"ok": True, "bytes": len(payload), "status": "ok"}
+
+
 def ensure_sources(db: Session) -> None:
     for item in DEFAULT_SOURCES:
         row = db.scalar(select(IntelSource).where(IntelSource.name == item["name"]))

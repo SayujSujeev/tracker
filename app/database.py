@@ -43,8 +43,39 @@ def _add_missing_columns() -> None:
 
     inspector = inspect(engine)
     additions = {
-        "feeds": {"last_seen_entry": "VARCHAR(1000) DEFAULT ''"},
+        "feeds": {
+            "last_seen_entry": "VARCHAR(1000) DEFAULT ''",
+            "last_new_count": "INTEGER DEFAULT 0",
+        },
         "impersonations": {"country": "VARCHAR(80) DEFAULT ''"},
+        "articles": {
+            "fetched_at": "TIMESTAMP",
+            "date_missing": "BOOLEAN DEFAULT 0" if engine.dialect.name == "sqlite" else "BOOLEAN DEFAULT FALSE",
+            "guid": "VARCHAR(500) DEFAULT ''",
+            "url_hash": "VARCHAR(64) DEFAULT ''",
+        },
+        "cves": {
+            "last_modified": "TIMESTAMP",
+            "fetched_at": "TIMESTAMP",
+            "kev_date_added": "TIMESTAMP",
+            "epss": "FLOAT",
+            "epss_percentile": "FLOAT",
+            "cvss_version": "VARCHAR(16) DEFAULT ''",
+        },
+        "job_runs": {
+            "items_fetched": "INTEGER DEFAULT 0",
+            "items_new": "INTEGER DEFAULT 0",
+            "items_updated": "INTEGER DEFAULT 0",
+            "duration_seconds": "FLOAT DEFAULT 0",
+            "error_text": "TEXT DEFAULT ''",
+        },
+        "application_cves": {
+            "affected": "VARCHAR(20) DEFAULT 'unknown'",
+            "range_text": "TEXT DEFAULT ''",
+            "fixed_in": "VARCHAR(120) DEFAULT ''",
+            "explanation": "TEXT DEFAULT ''",
+            "confidence_band": "VARCHAR(16) DEFAULT 'low'",
+        },
     }
     for table, columns in additions.items():
         if table not in inspector.get_table_names():

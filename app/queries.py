@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -49,6 +49,13 @@ class SearchFilters:
     min_confidence: float | None = None
     status: str | None = None
     sort: str | None = None
+    window: str | None = None
+    cve_view: str | None = None
+    product: str | None = None
+    include_older: bool = False
+    include_low: bool = False
+    min_epss: float | None = None
+    since: datetime | None = None
     page: int = 1
     page_size: int = 25
 
@@ -161,6 +168,8 @@ def article_dict(article: Article, brands: list[str] | None = None) -> dict:
         "title": article.title,
         "url": article.url,
         "published_at": iso(article.published_at),
+        "fetched_at": iso(getattr(article, "fetched_at", None) or article.collected_at),
+        "date_missing": bool(getattr(article, "date_missing", False)),
         "summary": article.summary,
         "countries": unpack(article.countries_text),
         "industries": unpack(article.industries_text),
@@ -204,14 +213,19 @@ def list_articles(db: Session, filters: SearchFilters) -> dict:
 
         stmt = stmt.where(Article.id.in_(select(ApplicationArticle.article_id).where(ApplicationArticle.application_id == app.id)))
     order = Article.risk_score.desc() if filters.sort == "risk" else Article.published_at.desc()
-    stmt = _window(stmt, Article.published_at, filters).order_by(order)
+    stmt = _fresh(stmt, Article.published_at, filters, "7d").order_by(order)
     rows, total, page, size = _paginate(db, stmt, filters)
     names = _brand_map(db, [row.id for row in rows])
+    fresh_count = 0
+    if filters.since:
+        fresh_count = db.scalar(select(func.count()).select_from(Article).where(Article.collected_at >= filters.since)) or 0
     return {
         "items": [article_dict(row, names.get(row.id, [])) for row in rows],
         "total": total,
         "page": page,
         "page_size": size,
+        "new_since": int(fresh_count),
+        "window": filters.window or "7d",
     }
 
 
@@ -308,13 +322,45 @@ def get_ioc(db: Session, ioc_id: int) -> dict | None:
     return payload
 
 
+def shown_cvss(score: float | None, severity: str | None, version: str | None = "") -> float | None:
+    """A missing score is N/A. Zero is a real score only when NVD sent a version or a severity other than N/A."""
+    if score is None:
+        return None
+    if (severity or "") in {"", "N/A"} and not (version or "") and float(score) == 0:
+        return None
+    if (severity or "") == "N/A" and float(score) == 0:
+        return None
+    return float(score)
+
+
+def shown_severity(score: float | None, severity: str | None) -> str:
+    if shown_cvss(score, severity) is None and (severity or "") in {"", "N/A"}:
+        return "N/A"
+    return severity or "N/A"
+
+
+def _fresh(stmt, column, filters: SearchFilters, default: str):
+    from app.freshness import window_start
+
+    if filters.include_older:
+        return _window(stmt, column, filters)
+    if filters.date_from or filters.date_to:
+        return _window(stmt, column, filters)
+    start = window_start(filters.window, default)
+    if start is None:
+        return stmt
+    return stmt.where(column >= start)
+
+
 def cve_dict(row: CVE) -> dict:
+    score = shown_cvss(row.cvss, row.severity, getattr(row, "cvss_version", ""))
     return {
         "cve_id": row.cve_id,
         "title": row.title,
         "description": row.description,
-        "cvss": row.cvss,
-        "severity": row.severity,
+        "cvss": score,
+        "cvss_display": "N/A" if score is None else score,
+        "severity": shown_severity(row.cvss, row.severity),
         "vendors": row.vendors or [],
         "products": row.products or [],
         "industries": row.industries or [],
@@ -323,6 +369,11 @@ def cve_dict(row: CVE) -> dict:
         "exploited": row.exploited,
         "watched": row.watched,
         "published": iso(row.published),
+        "last_modified": iso(getattr(row, "last_modified", None)),
+        "fetched_at": iso(getattr(row, "fetched_at", None)),
+        "kev_date_added": iso(getattr(row, "kev_date_added", None)),
+        "epss": getattr(row, "epss", None),
+        "cvss_version": getattr(row, "cvss_version", "") or "",
         "references": row.references or [],
         "mitigation": row.mitigation,
         "source": row.source,
@@ -348,6 +399,26 @@ def list_cves(db: Session, filters: SearchFilters, *, critical_only: bool = Fals
         stmt = stmt.where(CVE.kev.is_(True))
     if filters.severity:
         stmt = stmt.where(func.lower(CVE.severity) == filters.severity.strip().lower())
+    if filters.vendor:
+        stmt = stmt.where(cast(CVE.vendors, String).ilike(f"%{filters.vendor.strip()}%"))
+    if filters.product:
+        stmt = stmt.where(cast(CVE.products, String).ilike(f"%{filters.product.strip()}%"))
+    if filters.min_epss is not None:
+        stmt = stmt.where(CVE.epss >= filters.min_epss)
+    if not filters.include_older and not filters.date_from and not filters.date_to:
+        from app.freshness import window_start
+
+        start = window_start(filters.window, "30d")
+        view = (filters.cve_view or "").lower()
+        if start is not None:
+            if view in {"published", "new", "newly"}:
+                stmt = stmt.where(CVE.published >= start)
+            elif view in {"updated", "modified"}:
+                stmt = stmt.where(CVE.last_modified >= start)
+            else:
+                stmt = stmt.where((CVE.published >= start) | (CVE.last_modified >= start) | (CVE.kev_date_added >= start))
+    else:
+        stmt = _window(stmt, CVE.last_modified, filters)
     if filters.brand:
         brand = find_brand(db, filters.brand)
         mentioned = (
@@ -364,8 +435,7 @@ def list_cves(db: Session, filters: SearchFilters, *, critical_only: bool = Fals
         if filters.min_confidence is not None:
             linked = linked.where(ApplicationCve.confidence >= filters.min_confidence)
         stmt = stmt.where(CVE.cve_id.in_(linked))
-    stmt = _window(stmt, CVE.published, filters)
-    stmt = stmt.order_by(CVE.kev.desc(), CVE.cvss.desc(), CVE.cve_id.asc())
+    stmt = stmt.order_by(CVE.last_modified.desc(), CVE.kev_date_added.desc(), CVE.published.desc(), CVE.cve_id.asc())
     if not industry:
         rows, total, page, size = _paginate(db, stmt, filters)
         return {"items": [cve_dict(row) for row in rows], "total": total, "page": page, "page_size": size}
@@ -477,8 +547,29 @@ def list_darkweb(db: Session, filters: SearchFilters) -> dict:
         like = f"%{filters.q.strip()}%"
         stmt = stmt.where((DarkWebMention.title.ilike(like)) | (DarkWebMention.excerpt.ilike(like)) | (DarkWebMention.victim.ilike(like)))
     stmt = _window(stmt, DarkWebMention.discovered_at, filters).order_by(DarkWebMention.discovered_at.desc())
+    stmt = _fresh(stmt, DarkWebMention.discovered_at, filters, "all")
     rows, total, page, size = _paginate(db, stmt, filters)
-    return {"items": [darkweb_dict(row) for row in rows], "total": total, "page": page, "page_size": size}
+    body = {"items": [darkweb_dict(row) for row in rows], "total": total, "page": page, "page_size": size, "active_filters": filters.active()}
+    return _darkweb_guidance(db, body)
+
+
+def _darkweb_guidance(db: Session, body: dict) -> dict:
+    from app.models import IntelSource
+
+    enabled = db.scalar(select(func.count()).select_from(IntelSource).where(IntelSource.enabled.is_(True))) or 0
+    body["sources_enabled"] = int(enabled)
+    if body.get("total"):
+        body["empty_reason"] = ""
+    elif not enabled:
+        body["empty_reason"] = (
+            "No disclosure source is enabled, so the collector has nothing to fetch. "
+            "An administrator can enable a public clearnet source (ransomware.live, a CERT feed, or another listed tracker) on this page. "
+            "Tor sources stay disabled until an administrator confirms the checks in docs/DARKWEB_AND_TOR.md."
+        )
+    else:
+        named = ", ".join(f"{key}={value}" for key, value in (body.get("active_filters") or {}).items())
+        body["empty_reason"] = "Enabled sources have not produced a claim that matches the active filters" + (f" ({named})" if named else "") + "."
+    return body
 
 
 def list_phishing(db: Session, filters: SearchFilters) -> dict:
@@ -686,11 +777,19 @@ def dashboard(db: Session, filters: SearchFilters) -> dict:
     for app in applications:
         risk_trend.append({"kind": "application", "name": app.name, "day": _day_key(app.updated_at), "score": app.risk_score, "endpoints": app.total_endpoints})
     app_cves = []
+    week = utcnow() - timedelta(days=7)
     cve_stmt = (
-        select(Application, ApplicationCve)
+        select(Application, ApplicationCve, CVE)
         .join(ApplicationCve, ApplicationCve.application_id == Application.id)
-        .where(Application.tier == "monitored", Application.active.is_(True), (ApplicationCve.cvss >= 8) | (ApplicationCve.is_kev.is_(True)))
-        .order_by(Application.total_endpoints.desc(), ApplicationCve.cvss.desc())
+        .join(CVE, CVE.cve_id == ApplicationCve.cve_id)
+        .where(
+            Application.tier == "monitored",
+            Application.active.is_(True),
+            CVE.cvss >= 9,
+            CVE.severity.notin_(["", "N/A"]),
+            (CVE.last_modified >= week) | (CVE.published >= week) | (CVE.kev_date_added >= week),
+        )
+        .order_by(CVE.last_modified.desc(), CVE.published.desc())
     )
     if filters.application:
         app_row, missing = _application_ids(db, filters)
@@ -701,16 +800,22 @@ def dashboard(db: Session, filters: SearchFilters) -> dict:
     if filters.kev_only:
         cve_stmt = cve_stmt.where(ApplicationCve.is_kev.is_(True))
     cve_stmt = _window(cve_stmt, ApplicationCve.first_seen, filters)
-    for app, link in db.execute(cve_stmt.limit(12)).all():
+    for app, link, cve in db.execute(cve_stmt.limit(12)).all():
+        score = shown_cvss(cve.cvss, cve.severity, cve.cvss_version)
         app_cves.append(
             {
                 "cve_id": link.cve_id,
                 "application": app.name,
                 "endpoints": app.total_endpoints,
-                "cvss": link.cvss,
-                "kev": link.is_kev,
-                "confidence": link.confidence,
+                "cvss": "N/A" if score is None else score,
+                "severity": shown_severity(cve.cvss, cve.severity),
+                "kev": bool(cve.kev),
+                "published": iso(cve.published),
+                "last_modified": iso(cve.last_modified),
+                "kev_date_added": iso(cve.kev_date_added),
+                "confidence": link.confidence_band or link.confidence,
                 "version_unverified": link.version_unverified,
+                "affected": link.affected,
             }
         )
     trend: dict[str, int] = {}

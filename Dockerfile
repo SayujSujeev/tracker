@@ -9,7 +9,8 @@ WORKDIR /app
 RUN useradd --create-home --shell /usr/sbin/nologin tip
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Cache mount stays. A slow link corrupts a cold pip download more often than a warm cache.
+RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 
 COPY . .
 RUN mkdir -p /app/data /app/logs && chown -R tip:tip /app

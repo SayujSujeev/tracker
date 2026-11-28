@@ -251,6 +251,10 @@ def prepare_rows(records: list[dict], *, top_n: int | None = None, rules: list[d
         else:
             bucket["endpoints"] += endpoints
             bucket["versions"] = max(bucket["versions"], versions)
+        version_text = clean_text(record.get("Version") or record.get("version") or "")
+        bucket.setdefault("version_strings", [])
+        if version_text and not re.fullmatch(r"\d+", version_text) and version_text not in bucket["version_strings"]:
+            bucket["version_strings"].append(version_text[:120])
         bucket["raw"].append(
             {"raw_name": raw_name, "raw_vendor": raw_vendor or "unknown", "versions": versions, "endpoints": endpoints}
         )
@@ -273,6 +277,7 @@ def prepare_rows(records: list[dict], *, top_n: int | None = None, rules: list[d
                 "endpoints": bucket["endpoints"],
                 "raw": bucket["raw"],
                 "must_watch": is_must_watch(bucket["name"], bucket["vendor"], rules),
+                "version_strings": bucket.get("version_strings") or [],
             }
         )
     ranked = sorted(rows, key=lambda item: (-item["endpoints"], item["name"].casefold()))
@@ -305,14 +310,43 @@ def read_inventory_csv(path: Path | None = None, text: str | None = None) -> lis
     return list(csv.DictReader(io.StringIO(text)))
 
 
+def read_inventory_xlsx(content: bytes) -> list[dict]:
+    from openpyxl import load_workbook
+
+    book = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    sheet = book.active
+    rows = list(sheet.iter_rows(values_only=True))
+    book.close()
+    if not rows:
+        return []
+    header = [clean_text(cell) for cell in rows[0]]
+    records = []
+    for row in rows[1:]:
+        if row is None:
+            continue
+        records.append({header[index]: value for index, value in enumerate(row) if index < len(header) and header[index]})
+    return records
+
+
 def import_inventory(
     db: Session,
     *,
     path: Path | None = None,
     text: str | None = None,
+    content: bytes | None = None,
+    filename: str = "",
     top_n: int | None = None,
 ) -> dict:
-    records = read_inventory_csv(path, text)
+    errors = []
+    if content is not None and filename.lower().endswith(".xlsx"):
+        records = read_inventory_xlsx(content)
+    elif path is not None and path.suffix.lower() == ".xlsx":
+        records = read_inventory_xlsx(path.read_bytes())
+    else:
+        records = read_inventory_csv(path, text)
+    for index, record in enumerate(records, start=2):
+        if not clean_text(record.get("Name") or record.get("name")):
+            errors.append({"row": index, "error": "Name is required"})
     rows, report = prepare_rows(records, top_n=top_n)
     rules = load_must_watch()
     existing = {
@@ -325,6 +359,7 @@ def import_inventory(
         for row in db.scalars(select(ApplicationRaw)).all()
     }
     saved = 0
+    seen_keys = {(row["normalized_name"], row["normalized_vendor"]) for row in rows}
     pending: list[tuple[Application, dict]] = []
 
     def _apply(current: Application, row: dict) -> None:
@@ -375,6 +410,16 @@ def import_inventory(
             else:
                 found.versions = item["versions"]
                 found.endpoints = item["endpoints"]
+        from app.models import ApplicationVersion
+        from app.upsert import upsert
+
+        for version in row.get("version_strings") or []:
+            upsert(
+                db,
+                ApplicationVersion,
+                keys={"application_id": current.id, "version": version[:120]},
+                values={"source": "import", "endpoints": row["endpoints"]},
+            )
 
     def _flush_pending() -> None:
         if not pending:
@@ -405,6 +450,11 @@ def import_inventory(
         if len(pending) >= 400:
             _flush_pending()
     _flush_pending()
+    for key, app in existing.items():
+        if key not in seen_keys and app.active:
+            app.active = False
+    report["errors"] = errors
+    report["inactivated"] = sum(1 for key, app in existing.items() if key not in seen_keys and not app.active)
     stored = ImportReport(rows_read=report["rows_read"], merged=report["merged"], report=report, created_at=utcnow())
     db.add(stored)
     db.flush()

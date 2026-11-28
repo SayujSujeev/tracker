@@ -16,6 +16,7 @@ from app.http import fetch_bytes, fetch_json
 from app.models import Brand, Impersonation
 from app.ratelimit import LOOKALIKE_LIMITER
 from app.timeutil import utcnow
+from app.upsert import upsert
 from app.typosquat import classify_domain
 
 logger = logging.getLogger(__name__)
@@ -34,35 +35,29 @@ def _save(db: Session, *, brand: Brand, value: str, kind: str, classification: s
     official = {item.lower() for item in (brand.official_domains or [])}
     if value.lower() in official:
         classification, confidence, reason = "legitimate", 1.0, "Matches an allowlisted company domain."
-    row = db.scalar(select(Impersonation).where(Impersonation.value == value))
+    db.flush()
     now = utcnow()
-    if row is None:
-        db.add(
-            Impersonation(
-                kind=kind,
-                value=value,
-                brand_id=brand.id,
-                classification=classification,
-                confidence=confidence,
-                reason=reason[:800],
-                resolves=resolves,
-                country=country[:80],
-                first_seen=now,
-                last_seen=now,
-                source=source[:80],
-                demo=False,
-            )
-        )
-        return "created"
-    row.last_seen = now
-    row.classification = classification
-    row.confidence = confidence
-    row.reason = reason[:800]
-    row.country = country or row.country
-    row.source = source[:80]
-    if not row.brand_id:
-        row.brand_id = brand.id
-    return "updated"
+    existed = db.scalar(select(Impersonation.id).where(Impersonation.value == value)) is not None
+    upsert(
+        db,
+        Impersonation,
+        keys={"value": value},
+        values={
+            "kind": kind,
+            "brand_id": brand.id,
+            "classification": classification,
+            "confidence": confidence,
+            "reason": reason[:800],
+            "resolves": resolves,
+            "country": country[:80],
+            "first_seen": now,
+            "last_seen": now,
+            "source": source[:80],
+            "demo": False,
+        },
+        preserve=("first_seen",),
+    )
+    return "updated" if existed else "created"
 
 
 def _brand_domains(brand: Brand) -> list[str]:

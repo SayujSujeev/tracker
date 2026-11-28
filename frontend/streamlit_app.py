@@ -6,7 +6,7 @@ import streamlit as st
 
 from common import login_screen
 from common import render_sidebar_filters
-from views import admin, applications, chat, dashboard, explore, exports, jobs
+from views import admin, alerts, applications, chat, dashboard, explore, exports, jobs
 
 st.set_page_config(page_title="Alshaya TIP", page_icon="A", layout="wide")
 
@@ -26,6 +26,7 @@ pages = [
     st.Page(explore.phishing, title="Impersonation", url_path="phishing"),
     st.Page(explore.actors, title="Threat actors", url_path="actors"),
     st.Page(chat.render, title="Analyst chat", url_path="chat"),
+    st.Page(alerts.render, title="Alerts", url_path="alerts"),
 ]
 if role in {"admin", "analyst", "executive"}:
     pages.append(st.Page(exports.render, title="Exports", url_path="exports"))
@@ -44,4 +45,12 @@ with st.sidebar:
             st.session_state.pop(key, None)
         st.rerun()
 
-st.navigation(pages).run()
+try:
+    st.navigation(pages).run()
+except Exception:
+    import logging
+    import uuid
+
+    log_id = uuid.uuid4().hex[:12]
+    logging.getLogger("frontend").exception("Page failed %s", log_id)
+    st.error(f"This page could not be displayed. Reference {log_id}. The detail is in the server log, not on this screen.")

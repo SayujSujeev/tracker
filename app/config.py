@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     nvd_api_key: str = ""
     teams_webhook_url: str = ""
     collect_interval_hours: int = 4
+    collect_interval_minutes: int = 0
+    job_timeout_seconds: int = 900
     inventory_monitor_top_n: int = 500
     inventory_cpe_lookup_limit: int = 40
     dashboard_refresh_minutes: int = 5
@@ -52,6 +54,21 @@ class Settings(BaseSettings):
     lookalike_live_checks: bool = False
     tor_enabled: bool = False
     tor_proxy_url: str = ""
+    llm_provider: str = "none"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-4-5"
+    llm_daily_token_budget: int = 100000
+    llm_max_tokens: int = 1200
+    allow_external_llm: bool = False
+    alert_cvss_threshold: float = 7.0
+    alert_epss_threshold: float = 0.5
+    alert_lookalike_confidence: float = 0.7
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    osv_enabled: bool = False
 
     model_config = SettingsConfigDict(
         env_file=str(ROOT / ".env"),
@@ -87,9 +104,20 @@ class Settings(BaseSettings):
             found.append("DARKWEB_SCOPE must be focused or all")
         if self.collect_interval_hours < 1 or self.collect_interval_hours > 24:
             found.append("COLLECT_INTERVAL_HOURS must be between 1 and 24")
+        if self.collect_interval_minutes < 0 or self.collect_interval_minutes > 1440:
+            found.append("COLLECT_INTERVAL_MINUTES must be between 0 and 1440")
+        if self.llm_provider not in {"", "none", "openai", "azure_openai", "anthropic"}:
+            found.append("LLM_PROVIDER must be openai, azure_openai, anthropic, or none")
         if self.inventory_monitor_top_n < 1:
             found.append("INVENTORY_MONITOR_TOP_N must be at least 1")
         return found
+
+    def interval_delta(self):
+        from datetime import timedelta
+
+        if self.collect_interval_minutes > 0:
+            return timedelta(minutes=self.collect_interval_minutes)
+        return timedelta(hours=max(1, self.collect_interval_hours))
 
 
 @lru_cache

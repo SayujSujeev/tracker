@@ -1,0 +1,84 @@
+# Public vendor and news feeds. URLs that fail verification are stored disabled.
+# The news job de-duplicates each item by GUID or canonical URL. It does not stop
+# at the previous first entry.
+feeds:
+  - name: Microsoft MSRC
+    url: https://api.msrc.microsoft.com/update-guide/rss
+    category: advisory
+    enabled: true
+    notes: Microsoft Security Update Guide RSS
+  - name: Microsoft Security Blog
+    url: https://www.microsoft.com/en-us/security/blog/feed/
+    category: advisory
+    enabled: true
+    notes: Microsoft Security Blog
+  - name: Oracle Security
+    url: https://blogs.oracle.com/security/feed
+    category: advisory
+    enabled: true
+    notes: Oracle security blog. Critical Patch Update posts are included when the feed carries them.
+  - name: Google Chrome Releases
+    url: https://chromereleases.googleblog.com/feeds/posts/default
+    category: advisory
+    enabled: true
+    notes: Stable and extended stable Chrome releases
+  - name: Zoom Trust Center
+    url: https://www.zoom.com/en/trust/security-bulletin/feed
+    category: advisory
+    enabled: true
+    notes: Dropped automatically if the bulletin page is not a parseable feed
+  - name: Veeam Blog
+    url: https://www.veeam.com/blog/feed
+    category: advisory
+    enabled: true
+    notes: Veeam product and security posts
+  - name: ConnectWise
+    url: https://www.connectwise.com/blog/feed
+    category: advisory
+    enabled: true
+    notes: ConnectWise advisories when published on the blog feed
+  - name: Fortinet PSIRT
+    url: https://filestore.fortinet.com/fortiguard/rss/ir.xml
+    category: advisory
+    enabled: true
+    notes: Fortinet PSIRT RSS
+  - name: Palo Alto Security Advisories
+    url: https://security.paloaltonetworks.com/rss.xml
+    category: advisory
+    enabled: true
+    notes: Palo Alto Networks security advisories
+  - name: Cisco Security
+    url: https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml
+    category: advisory
+    enabled: true
+    notes: Cisco security advisories
+  - name: Citrix Security Bulletins
+    url: https://support.citrix.com/feed/security
+    category: advisory
+    enabled: true
+    notes: Dropped automatically if Citrix does not serve a feed
+  - name: Broadcom VMware Security
+    url: https://www.vmware.com/security/advisories.xml
+    category: advisory
+    enabled: true
+    notes: Broadcom / VMware advisory feed
+  - name: SAP Security Patch Day
+    url: https://support.sap.com/content/dam/support/en_us/library/ssp/security/sap-security-patch-day.rss
+    category: advisory
+    enabled: true
+    notes: Dropped automatically if the URL is not a feed
+  - name: Adobe Security
+    url: https://helpx.adobe.com/security/rss.xml
+    category: advisory
+    enabled: true
+    notes: Adobe security bulletins
+  - name: Apple Security Releases
+    url: https://support.apple.com/en-us/rss/security-releases.rss
+    category: advisory
+    enabled: true
+    notes: Apple security releases
+  - name: Mozilla Security
+    url: https://www.mozilla.org/en-US/security/advisories/feed/
+    category: advisory
+    enabled: true
+    notes: Mozilla security advisories

@@ -86,6 +86,14 @@ def login_screen() -> None:
 def header(title: str, text: str) -> None:
     st.title(title)
     st.caption(text)
+    try:
+        health = api("GET", "/health/collection")
+    except Exception:
+        return
+    if health.get("as_of"):
+        st.caption(f"Data as of {health['as_of']}")
+    if health.get("stale"):
+        st.warning(health.get("message") or "Collection is stale.")
 
 
 def show_frame(records: list[dict], params: dict | None = None) -> None:
@@ -123,9 +131,23 @@ def _choice(label: str, options: list[str], key: str) -> str:
     return st.selectbox(label, values, key=key)
 
 
+WINDOWS = ["Last 4 hours", "Last 24 hours", "Last 7 days", "Last 30 days", "Last 90 days", "All time"]
+WINDOW_VALUES = {
+    "Last 4 hours": "4h",
+    "Last 24 hours": "24h",
+    "Last 7 days": "7d",
+    "Last 30 days": "30d",
+    "Last 90 days": "90d",
+    "All time": "all",
+}
+
+
 def render_sidebar_filters() -> None:
     options = _options()
     st.markdown("**Filters**")
+    if "filter_window" not in st.session_state:
+        st.session_state["filter_window"] = st.query_params.get("window_label", "Last 30 days")
+    window_label = st.selectbox("Time window", WINDOWS, key="filter_window")
     query = st.text_input("Search", key="filter_q")
     brand = _choice("Brand", options.get("brands") or [], "filter_brand")
     application = _choice("Application", options.get("applications") or [], "filter_application")
@@ -137,10 +159,20 @@ def render_sidebar_filters() -> None:
     use_dates = st.checkbox("Apply date range", key="filter_dates")
     date_from = st.date_input("From", key="filter_from", disabled=not use_dates)
     date_to = st.date_input("To", key="filter_to", disabled=not use_dates)
+    include_older = st.checkbox("Include older unpatched CVEs", key="filter_older")
+    if st.button("Reset filters"):
+        for key in list(st.session_state):
+            if str(key).startswith("filter_"):
+                st.session_state.pop(key, None)
+        st.query_params.clear()
+        st.rerun()
     if st.button("Refresh filters"):
         st.session_state.pop("filter_options", None)
         st.rerun()
-    params = {}
+    params = {"window": WINDOW_VALUES.get(window_label, "30d")}
+    st.query_params["window_label"] = window_label
+    if include_older:
+        params["include_older"] = True
     if query:
         params["q"] = query
     if brand:

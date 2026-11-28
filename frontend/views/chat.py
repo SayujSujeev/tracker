@@ -31,28 +31,43 @@ def _apply_example() -> None:
 
 
 def render() -> None:
-    header("Analyst chat", "Questions run as database searches. Rows are not invented by the language model.")
+    header("Analyst chat", "Answers come from platform data. If a language-model provider is allowed, it may only call read-only tools. General knowledge is labelled as such.")
+    if "messages" not in st.session_state:
+        st.session_state["messages"] = []
     st.selectbox("Examples", EXAMPLES, key="chat_example", on_change=_apply_example)
-    if "chat_question" not in st.session_state:
-        st.session_state["chat_question"] = EXAMPLES[0]
-    with st.form("analyst_question"):
-        question = st.text_input("Question", key="chat_question")
-        submitted = st.form_submit_button("Ask", type="primary")
-    if submitted and question:
-        try:
-            result = api("POST", "/api/v1/chat", json={"question": question})
-        except APIError as exc:
-            st.error(str(exc))
-            return
-        st.write(result["answer"])
+    for message in st.session_state["messages"]:
+        with st.chat_message(message["role"]):
+            st.write(message["content"])
+            if message.get("records"):
+                show_frame(message["records"])
+    question = st.chat_input("Ask about CVEs, news, brands, or an application")
+    if st.button("Clear conversation"):
+        st.session_state["messages"] = []
+        st.rerun()
+    pending = st.session_state.pop("chat_question", None) if not question else None
+    question = question or pending
+    if not question:
+        return
+    st.session_state["messages"].append({"role": "user", "content": question})
+    try:
+        result = api("POST", "/api/v1/chat", json={"question": question})
+    except APIError as exc:
+        st.error(str(exc))
+        return
+    answer = result.get("answer") or ""
+    with st.chat_message("assistant"):
+        st.write_stream(iter(piece + " " for piece in answer.split(" ")))
+        if result.get("citations"):
+            st.caption("Tools: " + ", ".join(str(item) for item in result["citations"]))
         show_frame(result.get("records") or [])
-        if result.get("excel_base64"):
-            st.download_button(
-                "Download Excel",
-                data=base64.b64decode(result["excel_base64"]),
-                file_name=result.get("filename") or "analyst_report.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        if result.get("download") and st.session_state.get("role") in {"admin", "analyst", "executive"}:
-            name = "intelligence_report.xlsx" if "excel" in result["download"] else "sentinel_watchlist.csv"
-            download_button("Download linked file", result["download"], name)
+    st.session_state["messages"].append({"role": "assistant", "content": answer, "records": result.get("records") or []})
+    if result.get("excel_base64"):
+        st.download_button(
+            "Export this answer to Excel",
+            data=base64.b64decode(result["excel_base64"]),
+            file_name=result.get("filename") or "analyst_report.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    if result.get("download") and st.session_state.get("role") in {"admin", "analyst", "executive"}:
+        name = "intelligence_report.xlsx" if "excel" in result["download"] else "sentinel_watchlist.csv"
+        download_button("Download linked file", result["download"], name)

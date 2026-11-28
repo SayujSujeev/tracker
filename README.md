@@ -8,7 +8,7 @@ Tor collection is off until an administrator enables it. The proxy is a separate
 
 ## What it covers
 
-1. Threat news from public RSS and advisory feeds, on one cycle of `COLLECT_INTERVAL_HOURS` (default 4). NVD uses `lastModStartDate`, CISA KEV uses a catalogue diff, and RSS stops at the last seen entry. A Redis lock stops overlapping runs. One failing job does not stop the others.
+1. Threat news from public RSS and advisory feeds, on one cycle of `COLLECT_INTERVAL_HOURS` (default 4). Each item is stored once, by GUID or canonical URL. NVD uses `lastModStartDate` in windows of at most 120 days. CISA KEV is a catalogue diff and is enriched from NVD when it has no CVSS. A Redis lock has an owner and a heartbeat. One failing job does not stop the others. The scheduler catches up on startup when the last success is older than the interval. That only happens while the host is awake. See [docs/RUNBOOK.md](docs/RUNBOOK.md).
 2. Indicator extraction for addresses, domains, URLs, mail, hashes, CVEs, YARA rule names, malware families, and actor names.
 3. NVD and CISA KEV tracking, with CVSS, exploitation flags, references, and vendor mitigation text. NVD still runs when `NVD_API_KEY` is empty, on the public rate limit. A key that is rejected (HTTP 401 or 403) is shown as rejected and is not stripped for a silent retry.
 4. Endpoint application inventory. A CSV of product name, vendor, version count, and endpoint count is cleaned, merged, tiered, and matched to CVEs, articles, and indicators. Versions are unknown, so CVE matches are marked version-unverified. Only the monitored tier is matched each cycle. Low priority is matched at most daily. Ignored rows are never matched.

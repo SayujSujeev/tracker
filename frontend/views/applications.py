@@ -24,7 +24,7 @@ def render() -> None:
     show_frame(payload.get("items") or [], params)
     role = st.session_state.get("role")
     if role in {"admin", "analyst"}:
-        upload = st.file_uploader("Inventory CSV", type=["csv"])
+        upload = st.file_uploader("Inventory CSV or Excel", type=["csv", "xlsx"])
         if upload is not None and st.button("Import inventory"):
             try:
                 result = api("POST", "/api/v1/applications/import", files={"file": (upload.name, upload.getvalue(), "text/csv")}, timeout=300)

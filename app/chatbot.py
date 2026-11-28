@@ -37,6 +37,16 @@ HELP = (
 )
 
 
+def _remember(db: Session, email: str, question: str, result: dict) -> dict:
+    if not email:
+        return result
+    from app.models import ChatTurn
+
+    db.add(ChatTurn(user_email=email[:320], role="user", content=question[:4000], citations=[]))
+    db.add(ChatTurn(user_email=email[:320], role="assistant", content=str(result.get("answer") or "")[:4000], citations=result.get("citations") or []))
+    return result
+
+
 def _result(intent: str, answer: str, records: list[dict] | None = None, columns: list[str] | None = None, download: str | None = None, excel_base64: str | None = None, filename: str | None = None) -> dict:
     payload = {
         "intent": intent,
@@ -58,18 +68,29 @@ def _brand_or_error(db: Session, name: str) -> tuple[object | None, dict | None]
     return None, _result("unknown", f"No monitored brand matches '{name.strip()}'. Add it under Brands if it should be tracked.")
 
 
-def answer_question(db: Session, question: str) -> dict:
+def answer_question(db: Session, question: str, *, user_email: str = "", role: str = "analyst") -> dict:
     text = (question or "").strip()
     if not text:
         return _result("help", HELP)
     urls = re.findall(r"https?://[^\s<>'\"]+", text)
     if urls and re.search(r"(?i)\b(ioc|iocs|report|excel|indicator)", text):
-        return _article_urls(db, urls, text)
+        return _remember(db, user_email, text, _article_urls(db, urls, text))
     if len(text) > 500 and not urls and re.search(r"(?i)\b(ioc|report|cve-)", text):
         return _article_urls(db, [], text)
+    from app.catalog import external_llm_allowed
+    from app.llmchat import answer_with_tools, configured
+
+    if configured() and external_llm_allowed(db):
+        try:
+            guided = answer_with_tools(db, text, user_email=user_email or "analyst", role=role)
+        except Exception:
+            logger.exception("Language model failed. Using the rule engine.")
+            guided = None
+        if guided:
+            return _remember(db, user_email, text, guided)
     routed = _rules(db, text)
     if routed:
-        return routed
+        return _remember(db, user_email, text, routed)
     slots = _llm_slots(text)
     if slots and slots.get("intent") and slots.get("intent") != "unknown":
         rebuilt = _from_slots(text, slots)

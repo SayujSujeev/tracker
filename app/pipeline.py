@@ -160,6 +160,10 @@ def ingest_article(
     content: str,
     summary: str,
     demo: bool = False,
+    fetched_at: datetime | None = None,
+    date_missing: bool = False,
+    guid: str = "",
+    url_hash: str = "",
 ) -> str:
     url = _clip(url, 1000)
     if not url:
@@ -183,6 +187,12 @@ def ingest_article(
     article.title = title
     article.published_at = published_at
     article.collected_at = utcnow()
+    article.fetched_at = fetched_at or utcnow()
+    article.date_missing = bool(date_missing)
+    if guid:
+        article.guid = guid[:500]
+    if url_hash:
+        article.url_hash = url_hash[:64]
     article.content = content
     article.summary = summary
     article.content_hash = digest

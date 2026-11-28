@@ -30,7 +30,7 @@ from app.queries import (
 from app.routes.deps import OPERATORS, READ_ROLES, audit, client_ip, require
 from app.scoring import refresh_brand_risks
 from app.security import Principal
-from app.timeutil import parse_iso
+from app.timeutil import iso, parse_iso
 
 router = APIRouter(prefix="/api/v1", tags=["intelligence"])
 
@@ -101,6 +101,13 @@ def _filters(
     min_confidence: float | None = None,
     status: str | None = None,
     sort: str | None = None,
+    window: str | None = None,
+    cve_view: str | None = None,
+    product: str | None = None,
+    include_older: bool = False,
+    include_low: bool = False,
+    min_epss: float | None = None,
+    since: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
 ) -> SearchFilters:
@@ -122,6 +129,13 @@ def _filters(
         min_confidence=min_confidence,
         status=status,
         sort=sort,
+        window=window,
+        cve_view=cve_view,
+        product=product,
+        include_older=include_older,
+        include_low=include_low,
+        min_epss=min_epss,
+        since=parse_iso(since),
         page=page,
         page_size=page_size,
     )
@@ -290,6 +304,8 @@ def feeds(db: Session = Depends(get_db), _: Principal = Depends(require(READ_ROL
                 "last_status": row.last_status,
                 "last_error": row.last_error,
                 "items_ingested": row.items_ingested,
+                "last_new_count": row.last_new_count,
+                "last_polled_at": iso(row.last_polled_at),
             }
             for row in rows
         ]

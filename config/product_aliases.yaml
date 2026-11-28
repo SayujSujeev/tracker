@@ -1,0 +1,39 @@
+# Search terms that expand to inventory applications or a vendor-wide NVD lookup.
+# These are names, not CPE strings. CPE vendor/product pairs come from the NVD dictionary.
+aliases:
+  teams:
+    label: Microsoft Teams
+    vendor: Microsoft
+    products: ["teams"]
+    applications: ["Microsoft Teams", "Teams"]
+  google:
+    label: Google
+    vendor: Google
+    products: ["chrome", "chromium"]
+    applications: ["Chrome", "Chromium"]
+  oracle:
+    label: Oracle
+    vendor: Oracle
+    vendor_wide: true
+    products: []
+    applications: ["Java", "Oracle POS", "MICROS"]
+  zoom:
+    label: Zoom
+    vendor: Zoom
+    products: ["meetings", "rooms", "workplace", "client"]
+    applications: ["Zoom"]
+  veeam:
+    label: Veeam
+    vendor: Veeam
+    products: ["backup", "one", "agent"]
+    applications: ["Veeam"]
+  chrome:
+    label: Google Chrome
+    vendor: Google
+    products: ["chrome"]
+    applications: ["Chrome"]
+  edge:
+    label: Microsoft Edge
+    vendor: Microsoft
+    products: ["edge"]
+    applications: ["Microsoft Edge", "Edge"]

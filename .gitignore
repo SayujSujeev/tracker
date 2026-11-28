@@ -1,5 +1,7 @@
 .env
 data/inputs/
+*.bak
+*.zip
 .venv/
 venv/
 __pycache__/

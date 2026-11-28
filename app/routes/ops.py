@@ -24,7 +24,7 @@ from app.exporters import (
     sentinel_csv,
     watchguard_csv,
 )
-from app.jobs import JOBS, run_job
+from app.jobs import JOBS, enqueue_job, serialize_run
 from app.models import AuditLog, JobRun
 from app.queries import SearchFilters, dashboard, list_articles, list_iocs
 from app.routes.deps import ADMINS, OPERATORS, READ_ROLES, REPORT_ROLES, audit, client_ip, require
@@ -56,8 +56,9 @@ def summary(filters: SearchFilters = Depends(_filters), db: Session = Depends(ge
 
 
 @router.post("/chat")
-def chat(body: ChatIn, db: Session = Depends(get_db), _: Principal = Depends(require(READ_ROLES))):
-    return answer_question(db, body.question)
+def chat(body: ChatIn, request: Request, db: Session = Depends(get_db), principal: Principal = Depends(require(READ_ROLES))):
+    audit(db, principal, "chat", "question", body.question[:300], client_ip(request))
+    return answer_question(db, body.question, user_email=principal.email, role=principal.role)
 
 
 @router.get("/search")
@@ -101,19 +102,28 @@ def jobs(db: Session = Depends(get_db), _: Principal = Depends(require(READ_ROLE
     }
 
 
-@router.post("/jobs/{name}")
+@router.post("/jobs/{name}", status_code=202)
 def trigger(name: str, request: Request, principal: Principal = Depends(require(OPERATORS))):
     if name not in JOBS and name != "collect_cycle":
         raise HTTPException(status_code=404, detail="Unknown job")
-    # Audit inside the request session. The job opens its own session.
     from app.database import session_scope
 
     with session_scope() as db:
         audit(db, principal, "run_job", name, "", client_ip(request))
     try:
-        return run_job(name)
+        return enqueue_job(name)
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Unknown job") from exc
+
+
+@router.get("/jobs/runs/{run_id}")
+def job_run(run_id: int, db: Session = Depends(get_db), _: Principal = Depends(require(READ_ROLES))):
+    row = db.get(JobRun, run_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return serialize_run(row)
 
 
 @router.get("/exports/sentinel")
@@ -187,6 +197,7 @@ class SourcePatch(BaseModel):
     enabled: bool | None = None
     url: str | None = None
     notes: str | None = None
+    confirm_tor: bool = False
 
 
 @router.get("/sources")
@@ -210,6 +221,10 @@ def patch_source(
     if row is None:
         raise HTTPException(status_code=404, detail="Source not found")
     if body.enabled is not None:
+        if body.enabled and row.kind == "tor" and not body.confirm_tor:
+            raise HTTPException(status_code=400, detail="Enabling a Tor source requires confirmation that docs/DARKWEB_AND_TOR.md has been reviewed.")
+        if body.enabled and row.kind == "tor" and not settings.tor_enabled:
+            raise HTTPException(status_code=400, detail="TOR_ENABLED is false. Tor collection stays off.")
         row.enabled = body.enabled
     if body.url is not None:
         row.url = body.url[:2000]
@@ -217,6 +232,101 @@ def patch_source(
         row.notes = body.notes[:2000]
     audit(db, principal, "update_source", row.name, "enabled" if row.enabled else "disabled", client_ip(request))
     return {"id": row.id, "name": row.name, "enabled": row.enabled}
+
+
+@router.post("/sources/{source_id}/test")
+def test_source_route(
+    source_id: int,
+    request: Request,
+    confirm_tor: bool = False,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(require(ADMINS)),
+):
+    from app.collectors.sources import probe_source
+    from app.models import IntelSource
+
+    row = db.get(IntelSource, source_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+    audit(db, principal, "test_source", row.name, "", client_ip(request))
+    return probe_source(row, confirm_tor=confirm_tor)
+
+
+@router.get("/alerts")
+def alerts(db: Session = Depends(get_db), _: Principal = Depends(require(READ_ROLES))):
+    from app.models import Alert
+
+    rows = db.scalars(select(Alert).order_by(Alert.created_at.desc()).limit(200)).all()
+    new_count = sum(1 for row in rows if row.status == "new")
+    return {
+        "new": new_count,
+        "items": [
+            {"id": row.id, "kind": row.kind, "title": row.title, "detail": row.detail, "severity": row.severity, "status": row.status, "created_at": iso(row.created_at)}
+            for row in rows
+        ],
+    }
+
+
+class AlertPatch(BaseModel):
+    status: str
+
+
+@router.post("/alerts/{alert_id}/status")
+def update_alert(alert_id: int, body: AlertPatch, request: Request, db: Session = Depends(get_db), principal: Principal = Depends(require(OPERATORS))):
+    from app.models import Alert
+
+    row = db.get(Alert, alert_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if body.status not in {"new", "acknowledged", "resolved"}:
+        raise HTTPException(status_code=422, detail="Status must be new, acknowledged, or resolved")
+    row.status = body.status
+    audit(db, principal, "alert", str(row.id), body.status, client_ip(request))
+    return {"id": row.id, "status": row.status}
+
+
+@router.post("/alerts/send-test")
+def test_alert(request: Request, db: Session = Depends(get_db), principal: Principal = Depends(require(ADMINS))):
+    from app.alerts import send_test_alert
+
+    audit(db, principal, "test_alert", "alerts", "", client_ip(request))
+    return send_test_alert()
+
+
+@router.get("/settings/llm")
+def llm_setting(db: Session = Depends(get_db), _: Principal = Depends(require(ADMINS))):
+    from app.catalog import external_llm_allowed
+
+    return {
+        "provider": settings.llm_provider,
+        "configured": bool(settings.openai_api_key or settings.azure_openai_key or settings.anthropic_api_key),
+        "allow_external_llm": external_llm_allowed(db),
+        "warning": "Tool results are sent to the provider. Keys stay on the server and are never shown.",
+    }
+
+
+class LlmSwitch(BaseModel):
+    allow: bool
+
+
+@router.post("/settings/llm")
+def set_llm(body: LlmSwitch, request: Request, db: Session = Depends(get_db), principal: Principal = Depends(require(ADMINS))):
+    from app.models import PlatformSetting
+
+    row = db.scalar(select(PlatformSetting).where(PlatformSetting.key == "allow_external_llm"))
+    if row is None:
+        row = PlatformSetting(key="allow_external_llm", value="false")
+        db.add(row)
+    row.value = "true" if body.allow else "false"
+    audit(db, principal, "llm_switch", "allow_external_llm", row.value, client_ip(request))
+    return {"allow_external_llm": body.allow}
+
+
+@router.get("/search/product")
+def product_search(q: str = Query(min_length=2, max_length=120), version: str = "", db: Session = Depends(get_db), _: Principal = Depends(require(READ_ROLES))):
+    from app.product_search import search_product
+
+    return search_product(db, q, version=version)
 
 
 @router.get("/audit")

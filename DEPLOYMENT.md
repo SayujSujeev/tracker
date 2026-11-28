@@ -2,6 +2,8 @@
 
 Run the API, the scheduler, PostgreSQL, and Redis as separate processes. Keep `ENV=production` and `SEED_DEMO=false`. Sample rows are hidden in production even if they already exist in a copied database, and they cannot be added to blocklists.
 
+The four-hour cycle runs only while the scheduler process is up. A sleeping laptop does not collect. Use an always-on host, and see docs/RUNBOOK.md for a stale collection. `scripts/backup_db.py` is the nightly `pg_dump`.
+
 ## Secrets
 
 Generate values on the server. Do not commit `.env`.

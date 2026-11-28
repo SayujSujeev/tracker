@@ -30,6 +30,7 @@ _HIT_LOCK = threading.Lock()
 async def lifespan(_app: FastAPI):
     setup_logging()
     init_db()
+    cache.clear_locks_for_role("api")
     with session_scope() as db:
         bootstrap(db)
     yield
@@ -99,6 +100,15 @@ def create_app() -> FastAPI:
             "cache": cache.backend,
         }
 
+    @application.get("/health/collection", tags=["operations"])
+    def collection_health_probe():
+        from app.ops_status import collection_freshness
+
+        with session_scope() as db:
+            body = collection_freshness(db)
+        body["status"] = "stale" if body["stale"] else "ok"
+        return body
+
     @application.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
         return await http_exception_handler(request, exc)
@@ -117,10 +127,11 @@ def create_app() -> FastAPI:
             raise exc
         import logging
 
-        logging.getLogger(__name__).exception("Unhandled error")
-        if not settings.is_production:
-            return JSONResponse(status_code=500, content={"detail": str(exc)})
-        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+        import uuid
+
+        log_id = uuid.uuid4().hex[:12]
+        logging.getLogger(__name__).exception("Unhandled error %s", log_id)
+        return JSONResponse(status_code=500, content={"detail": f"Something went wrong. Reference {log_id}."})
 
     return application
 

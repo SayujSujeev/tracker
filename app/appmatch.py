@@ -209,23 +209,31 @@ def _cve_blob(cve: CVE) -> str:
     )
 
 
-def _match_cve(app: Application, cve: CVE, labels: list[tuple[str, str]]) -> tuple[str, int] | None:
-    blob = _cve_blob(cve)
-    if app.cpe_vendor and app.cpe_product:
-        vendor_hit = word_hit(blob, app.cpe_vendor.replace("_", " ")) or app.cpe_vendor.casefold() in blob.casefold()
-        product_hit = word_hit(blob, app.cpe_product.replace("_", " "))
-        if vendor_hit and product_hit:
-            return "cpe", CPE_CONFIDENCE
-    matched = None
+def _agrees(wanted: str, candidates: list[str]) -> bool:
+    label = (wanted or "").replace("_", " ").strip()
+    if len(label) < 2 or label.casefold() in {"unknown", "various", ""}:
+        return False
+    return any(word_hit(candidate or "", label) or word_hit(label, candidate or "") for candidate in candidates if candidate)
+
+
+def _match_cve(app: Application, cve: CVE, labels: list[tuple[str, str]]) -> tuple[str, int, str] | None:
+    """Vendor and product must both agree. A description keyword alone is low confidence and is not returned."""
+    vendor_names = [app.vendor or "", app.cpe_vendor or ""]
+    product_names = [app.name or "", app.cpe_product or ""]
     for label, kind in labels:
-        if len(label) < 3 or not word_hit(blob, label):
-            continue
-        confidence = ALIAS_CONFIDENCE if kind == "alias" else KEYWORD_CONFIDENCE
-        if kind == "cpe":
-            confidence = CPE_CONFIDENCE
-        if matched is None or confidence > matched[1]:
-            matched = (kind if kind != "keyword" else "keyword", confidence)
-    return matched
+        if kind in {"cpe", "alias"}:
+            product_names.append(label)
+    vendor_ok = _agrees_any(vendor_names, list(cve.vendors or []))
+    product_ok = _agrees_any(product_names, list(cve.products or []))
+    if vendor_ok and product_ok:
+        if app.cpe_vendor and app.cpe_product and _agrees(app.cpe_vendor, list(cve.vendors or [])) and _agrees(app.cpe_product, list(cve.products or [])):
+            return "cpe", CPE_CONFIDENCE, "high"
+        return "vendor-product", ALIAS_CONFIDENCE, "medium"
+    return None
+
+
+def _agrees_any(wanted: list[str], candidates: list[str]) -> bool:
+    return any(_agrees(item, candidates) for item in wanted)
 
 
 def _news_exploitation(db: Session, app: Application) -> bool:
@@ -256,7 +264,100 @@ def _refresh_score(db: Session, app: Application) -> None:
     app.explanation = explained["factors"]
 
 
-def match_application(db: Session, app: Application, cves: list[CVE] | None = None) -> dict:
+def _version_verdict(db: Session, app: Application, cve: CVE) -> dict:
+    from app.models import ApplicationVersion, CveConfigNode
+    from app.versions import fixed_in_version, version_in_range
+
+    versions = db.scalars(select(ApplicationVersion.version).where(ApplicationVersion.application_id == app.id)).all()
+    nodes = db.scalars(select(CveConfigNode).where(CveConfigNode.cve_id == cve.cve_id, CveConfigNode.vulnerable.is_(True))).all()
+    relevant = [
+        node
+        for node in nodes
+        if _agrees(app.name, [node.product, node.vendor]) or _agrees(app.cpe_product or app.name, [node.product])
+    ] or list(nodes)
+    if not versions:
+        span = ""
+        if relevant:
+            node = relevant[0]
+            span = " ".join(
+                part
+                for part in (
+                    f"from {node.version_start_including}" if node.version_start_including else "",
+                    f"before {node.version_end_excluding}" if node.version_end_excluding else "",
+                    f"through {node.version_end_including}" if node.version_end_including else "",
+                )
+                if part
+            )
+        return {
+            "affected": "unknown",
+            "version_unverified": True,
+            "range_text": span,
+            "fixed_in": fixed_in_version(end_excluding=relevant[0].version_end_excluding, end_including=relevant[0].version_end_including) if relevant else "",
+            "explanation": "No installed version is stored. The CVE is listed for the product, and the affected range is shown for review.",
+        }
+    if not relevant:
+        return {
+            "affected": "unknown",
+            "version_unverified": True,
+            "range_text": "",
+            "fixed_in": "",
+            "explanation": "NVD did not publish a version range, so the installed version cannot be confirmed.",
+        }
+    for version in versions:
+        for node in relevant:
+            verdict = version_in_range(
+                version,
+                start_including=node.version_start_including,
+                start_excluding=node.version_start_excluding,
+                end_including=node.version_end_including,
+                end_excluding=node.version_end_excluding,
+                exact=node.exact_version,
+            )
+            if verdict == "affected":
+                fixed = fixed_in_version(end_excluding=node.version_end_excluding, end_including=node.version_end_including)
+                return {
+                    "affected": "affected",
+                    "version_unverified": False,
+                    "range_text": node.criteria,
+                    "fixed_in": fixed,
+                    "explanation": f"Version {version} falls inside the NVD range. Fixed in {fixed or 'the vendor advisory'}.",
+                }
+    return {
+        "affected": "not_affected",
+        "version_unverified": False,
+        "range_text": relevant[0].criteria,
+        "fixed_in": fixed_in_version(end_excluding=relevant[0].version_end_excluding, end_including=relevant[0].version_end_including),
+        "explanation": "None of the stored versions fall inside the published vulnerable range.",
+    }
+
+
+def _save_cve_link(db: Session, app: Application, cve: CVE, kind: str, confidence: int, band: str) -> None:
+    from app.upsert import upsert
+
+    verdict = _version_verdict(db, app, cve)
+    shown = cve.cvss if (cve.cvss_version or (cve.severity and cve.severity != "N/A")) else 0
+    upsert(
+        db,
+        ApplicationCve,
+        keys={"application_id": app.id, "cve_id": cve.cve_id},
+        values={
+            "match_type": kind,
+            "confidence": confidence,
+            "confidence_band": band,
+            "cvss": shown or 0,
+            "is_kev": bool(cve.kev),
+            "version_unverified": verdict["version_unverified"],
+            "affected": verdict["affected"],
+            "range_text": (verdict["range_text"] or "")[:500],
+            "fixed_in": (verdict["fixed_in"] or "")[:120],
+            "explanation": verdict["explanation"][:500],
+            "first_seen": utcnow(),
+        },
+        preserve=("first_seen",),
+    )
+
+
+def match_application(db: Session, app: Application, cves: list[CVE] | None = None, *, link_articles: bool = True) -> dict:
     db.flush()
     if app is None or app.muted or app.tier == "ignored" or not app.active:
         return {"application": getattr(app, "name", ""), "matched": 0, "skipped": True}
@@ -267,18 +368,11 @@ def match_application(db: Session, app: Application, cves: list[CVE] | None = No
         found = _match_cve(app, cve, labels)
         if not found:
             continue
-        kind, confidence = found
-        row = db.scalar(select(ApplicationCve).where(ApplicationCve.application_id == app.id, ApplicationCve.cve_id == cve.cve_id))
-        if row is None:
-            row = ApplicationCve(application_id=app.id, cve_id=cve.cve_id, first_seen=utcnow())
-            db.add(row)
-        row.match_type = kind
-        row.confidence = confidence
-        row.cvss = cve.cvss or 0
-        row.is_kev = bool(cve.kev)
-        row.version_unverified = True
+        kind, confidence, band = found
+        _save_cve_link(db, app, cve, kind, confidence, band)
         matched += 1
-    _link_existing_articles(db, app, labels)
+    if link_articles:
+        _link_existing_articles(db, app, labels)
     _refresh_score(db, app)
     db.flush()
     return {"application": app.name, "matched": matched, "tier": app.tier}
@@ -316,24 +410,10 @@ def _link_existing_articles(db: Session, app: Application, labels: list[tuple[st
                 if cve is None:
                     continue
                 found = _match_cve(app, cve, labels)
-                if not found and mention.cve_id in text and any(word_hit(text, label) for label, _kind in labels):
-                    found = ("alias", ALIAS_CONFIDENCE)
                 if not found:
                     continue
-                kind, confidence = found
-                if db.scalar(select(ApplicationCve).where(ApplicationCve.application_id == app.id, ApplicationCve.cve_id == cve.cve_id)) is None:
-                    db.add(
-                        ApplicationCve(
-                            application_id=app.id,
-                            cve_id=cve.cve_id,
-                            match_type=kind,
-                            confidence=confidence,
-                            cvss=cve.cvss or 0,
-                            is_kev=bool(cve.kev),
-                            version_unverified=True,
-                            first_seen=utcnow(),
-                        )
-                    )
+                kind, confidence, band = found
+                _save_cve_link(db, app, cve, kind, confidence, band)
 
 
 def link_article(db: Session, article: Article) -> None:
@@ -397,8 +477,31 @@ def match_due(db: Session, *, live_cve: bool = False, include_low_priority: bool
         )
         low_cursor.value = utcnow().isoformat()
         low_cursor.updated_at = utcnow()
-    catalog = list(db.scalars(select(CVE)).all())
-    results = [match_application(db, app, catalog) for app in targets]
+    changed_cursor = _cursor(db, "cve_match_modified")
+    changed_since = None
+    if changed_cursor.value:
+        from app.timeutil import parse_iso
+
+        changed_since = parse_iso(changed_cursor.value)
+    if changed_since is None:
+        catalog = list(db.scalars(select(CVE)).all())
+    else:
+        catalog = list(
+            db.scalars(
+                select(CVE).where(
+                    (CVE.fetched_at >= changed_since) | (CVE.last_modified >= changed_since) | (CVE.published >= changed_since)
+                )
+            ).all()
+        )
+    results = [match_application(db, app, catalog, link_articles=False) for app in targets]
+    article_cursor = _cursor(db, "article_match_id")
+    last_article = int(article_cursor.value or 0)
+    _link_articles_since(db, targets, last_article)
+    newest_article = db.scalar(select(Article.id).order_by(Article.id.desc())) or last_article
+    article_cursor.value = str(newest_article)
+    article_cursor.updated_at = utcnow()
+    changed_cursor.value = utcnow().isoformat()
+    changed_cursor.updated_at = utcnow()
     return {
         "applications": len(results),
         "monitored": len(monitored),
@@ -408,9 +511,41 @@ def match_due(db: Session, *, live_cve: bool = False, include_low_priority: bool
     }
 
 
+def _link_articles_since(db: Session, apps: list[Application], last_article_id: int) -> None:
+    """Match every application against articles inserted after the cursor, in one pass."""
+    articles = db.scalars(select(Article).where(Article.id > last_article_id)).all()
+    if not articles or not apps:
+        return
+    compiled = []
+    for app in apps:
+        labels = _labels(db, app)
+        tokens = [label for label, _kind in labels if len(label) >= 3]
+        compiled.append((app, labels, tokens))
+    for article in articles:
+        text = f"{article.title}\n{article.summary}\n{article.content}"
+        for app, labels, tokens in compiled:
+            if not any(word_hit(text, token) for token in tokens):
+                continue
+            if db.scalar(
+                select(ApplicationArticle.id).where(
+                    ApplicationArticle.application_id == app.id,
+                    ApplicationArticle.article_id == article.id,
+                )
+            ) is None:
+                db.add(ApplicationArticle(application_id=app.id, article_id=article.id))
+
+
 def explain(db: Session, app: Application) -> dict:
+    from app.models import ApplicationVersion
+
     _refresh_score(db, app)
-    return {"score": app.risk_score, "level": app.risk_level, "factors": app.explanation or [], "version_unverified": True}
+    has_version = db.scalar(select(ApplicationVersion.id).where(ApplicationVersion.application_id == app.id)) is not None
+    return {
+        "score": app.risk_score,
+        "level": app.risk_level,
+        "factors": app.explanation or [],
+        "version_unverified": not has_version,
+    }
 
 
 def must_watch_aliases() -> list[str]:

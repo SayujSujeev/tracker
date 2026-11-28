@@ -30,8 +30,8 @@ class RateLimiter:
             time.sleep(min(max(sleep_for, 0.05), 5))
 
 
-NVD_LIMITER = RateLimiter(4, 30)
-NVD_KEY_LIMITER = RateLimiter(25, 30)
+NVD_LIMITER = RateLimiter(5, 30)
+NVD_KEY_LIMITER = RateLimiter(50, 30)
 VT_LIMITER = RateLimiter(4, 60)
 
 

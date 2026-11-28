@@ -124,7 +124,11 @@ async def upload_inventory(
     raw = await file.read()
     if len(raw) > 12_000_000:
         raise HTTPException(status_code=413, detail="Inventory file is too large")
-    report = import_inventory(db, text=raw.decode("utf-8-sig", errors="replace"))
+    name = file.filename or "upload.csv"
+    if name.lower().endswith(".xlsx"):
+        report = import_inventory(db, content=raw, filename=name)
+    else:
+        report = import_inventory(db, text=raw.decode("utf-8-sig", errors="replace"), filename=name)
     audit(db, principal, "import_inventory", file.filename or "upload", str(report.get("merged")), client_ip(request))
     return report
 
@@ -153,6 +157,14 @@ def create_application(
     db.flush()
     audit(db, principal, "create_application", row.name, row.tier, client_ip(request))
     return _summary(row)
+
+
+@router.get("/template")
+def inventory_template(_: Principal = Depends(require(READ_ROLES))):
+    from fastapi.responses import Response
+
+    body = "Name,Vendor,Version,Number of Versions,Number of Endpoints\nZoom,Zoom,5.15.2,1,10\n"
+    return Response(content=body, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="inventory-template.csv"'})
 
 
 @router.get("/{application_id}")

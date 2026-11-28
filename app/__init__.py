@@ -1,3 +1,3 @@
 """Alshaya Threat Intelligence Platform."""
 
-__version__ = "1.1.0"
+__version__ = "3.0.0"
